@@ -92,7 +92,7 @@ Under **Banner style → Fonts** you can pick the font for each of the four text
 | `floating_card` | The classic prettified look: rounded corners plus the hard offset drop shadow. |
 | `pill` | A fully rounded lozenge: the radius follows the card height and the sides get extra padding (up to the cap radius, as far as the screen allows) so the text always sits on the straight section, fully backed. Keeps the shadow. |
 | `full_width` | The classic banner: spans the whole screen width flush against the edges, square corners, no shadow. `max_width_hl_off` / `max_width_hl_on` don't apply in this style; the text simply uses all the width the card has. |
-| `outlined` | A ghost card: your usual background and corner radius, but an extra-thick 5 px border and no drop shadow. |
+| `outlined` | A ghost card: your usual background and corner radius, with an extra-thick 5 px border (automatically contrasting with the card fill when both `B_SETT` colors match) and no drop shadow. |
 | `bracketed` | Shown in the menu as **Flat box**: a plain solid backing behind the text, with no border, no rounded corners and no shadow. Just enough background to keep everything readable. (v2.1.0's rules-on-the-cover look was retired in v2.1.2.) |
 
 ### Highlights (`HL_SETT`)

@@ -2,6 +2,24 @@
 --redesigns the inbuilt 'banner' type sleep screen message to
 --make it look like the kobo lockscreen tag.
 
+--[ v2.1.5 ]
+--fix: remove Sidecar:flush() from UIManager:show (read-only on sleep),
+--prefer live ui_instance.doc_settings when the active book is open,
+--skip BookList.getDocSettings for empty lastfile or unopened books (#9)
+--fix: parseFooterText reads the selected highlight item directly instead
+--of indexing unfiltered annotations, and validates month/day safely
+--without relying on os.time or truthy empty month translations (#10)
+--fix: outlined style enforces a contrasting 5 px border color when
+--B_SETT.border_color matches B_SETT.background (#8)
+--fix: query Screen:getWidth()/getHeight() inside UIManager:show instead
+--of caching at patch load so rotation/resize keeps accurate sizing (#7)
+--fix: buildTextField upgrades short multiline strings to TextBoxWidget
+--so line breaks are preserved, and footer width expansion measures the
+--full "— " prefix including its trailing space (#6)
+--fix: getFontFace falls back to "cfont" when NotoSerif-* is missing, and
+--resolveFontPath recognizes all KOReader font extensions case-insensitively (#5)
+--tests: hardened harness stubs and expanded show() coverage (#4)
+
 --[ v2.1.4 ]
 --fix: the highlight style filter keyed "strikethrough"; KOReader's
 --drawer is "strikeout", so the key never matched (drawer names verified
@@ -117,7 +135,6 @@ local util = require("util")
 local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 
-local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
 local cached_random_highlight_index  = 1
 local Sidecar
 local ui_instance	--the live ReaderUI/FileManager instance, kept in a
@@ -172,6 +189,7 @@ local STYLE_DEFS = {
 			padding = B_SETT.padding or 15,
 			margin = B_SETT.margin or 10,
 			border_size = 5,			-- extra-thick border
+			contrast_border = true,		-- never paint border same color as fill
 			radius = B_SETT.corner_radius or 0,
 	},
 	bracketed = {			-- flat box: bare background, zero chrome
@@ -224,19 +242,31 @@ if FontList and type(FontList.fontlist) == "table" then
 	end
 end
 
+local FONT_EXTS = {
+	ttf = true,
+	ttc = true,
+	cff = true,
+	otf = true,
+	otc = true,
+	woff = true,
+	woff2 = true,
+}
+
 local function resolveFontPath(name)
 	if not name or name == "" then return nil end
 	if name:find("/", 1, true) then return name end				--explicit path
 	if FONT_PATHS[name] then return FONT_PATHS[name] end		--discovered basename
-	if not name:find("%.tt[fc]$", 1, false) then return name end --KOReader alias (cfont, ...)
+	local ext = name:lower():match("%.([^./\\]+)$")
+	if not (ext and FONT_EXTS[ext]) then return name end		--KOReader alias (cfont, ...)
 	return nil													--filename we can't find anywhere
 end
 
 local function getFontFace(setting_key, config_name, size, fallback_alias, fallback_size)
 	--candidates in turn: menu pick, then the B_SETT config name (a
 	--removed menu pick must not demote the user past a still-valid
-	--default), then the stock alias. numeric loop: the first candidate
-	--is nil with no menu pick, and ipairs would stop on that hole.
+	--default), then the role fallback, and finally KOReader's UI font.
+	--numeric loop: the first candidate is nil with no menu pick, and
+	--ipairs would stop on that hole.
 	local face
 	local candidates = {
 		resolveFontPath(G_reader_settings:readSetting(setting_key)),
@@ -250,7 +280,10 @@ local function getFontFace(setting_key, config_name, size, fallback_alias, fallb
 			if face then break end
 		end
 	end
-	return face or Font:getFace(fallback_alias, fallback_size)
+	return face
+		or Font:getFace(fallback_alias, fallback_size)
+		or Font:getFace("cfont", size)
+		or Font:getFace("cfont", fallback_size)
 end
 --------------------------------------------------------------------
 -- Settings menu integration. KOReader builds the menu by merging
@@ -447,7 +480,7 @@ local function buildTextField(
 						bgcolor = B_SETT.background == 0 and Bb.COLOR_WHITE or 
 									Bb.COLOR_BLACK,
 		}
-		if wgt:getSize().w > max_wid then 
+		if wgt:getSize().w > max_wid or item:find("\n", 1, true) then 
 			wgt:free()
 			wgt = TextBoxWidget:new{
 						text = item,
@@ -492,16 +525,33 @@ local function addQuotesIfReq(text)
 	return text
 end
 
-local function parseFooterText(text, index)
-	if not text or not index or text == "" then 
-		return text, index 
+local MONTH_ABBRS = {
+	"Jan", "Feb", "Mar", "Apr", "May", "Jun",
+	"Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+}
+
+local MONTH_MAX_DAYS = { 31, 29, 31, 30, 31, 30, 31, 31, 30, 31, 30, 31 }
+
+local function isValidCalendarDate(yr_num, mth_num, dy_num)
+	if not yr_num or not mth_num or not dy_num then return false end
+	if mth_num < 1 or mth_num > 12 or dy_num < 1 then return false end
+	local max_day = MONTH_MAX_DAYS[mth_num]
+	if mth_num == 2 then
+		local leap = (yr_num % 4 == 0 and yr_num % 100 ~= 0) or (yr_num % 400 == 0)
+		max_day = leap and 29 or 28
+	end
+	return dy_num <= max_day
+end
+
+local function parseFooterText(text, hl_item)
+	if not text or not hl_item or text == "" then 
+		return text
 	end
 	
 	local hl_time, hl_date, hl_chapter = "", "", ""
 	local hl_pageno, bk_author, bk_title = 0, "", ""
 	
-	local hl_array = Sidecar and Sidecar:readSetting("annotations")
-	hl_array = hl_array and hl_array[index] or {}
+	local hl_array = type(hl_item) == "table" and hl_item or {}
 	hl_chapter = hl_array.chapter or "N/A"
 	hl_pageno = Sidecar and Sidecar:isTrue("pagemap_use_page_labels") and hl_array.pageref or
 				hl_array.pageno or "N/A"
@@ -516,12 +566,12 @@ local function parseFooterText(text, index)
 							util.splitToArray(hl_array.datetime, "%s+", false) or {}
 	
 	hl_date = date_and_time and date_and_time[1] or ""
-	yr, mth, dy = hl_date:match("(%d+)-(%d+)-(%d+)")  
-	local month_abbr = yr and mth and dy and 
-						os.date("%b", os.time{year=yr, month=mth, day=dy}) or ""
-	local short_month = datetime.shortMonthTranslation[month_abbr]  or ""
-	hl_date = yr and mth and dy and short_month and 
-				string.format("%s %s '%02d", dy, short_month, tonumber(yr) % 100) or "N/A"
+	yr, mth, dy = hl_date:match("^(%d+)-(%d+)-(%d+)$")
+	local yr_num, mth_num, dy_num = tonumber(yr), tonumber(mth), tonumber(dy)
+	local month_abbr = isValidCalendarDate(yr_num, mth_num, dy_num) and MONTH_ABBRS[mth_num] or nil
+	local short_month = month_abbr and datetime.shortMonthTranslation[month_abbr] or nil
+	hl_date = (month_abbr and short_month and short_month ~= "") and
+				string.format("%s %s '%02d", dy, short_month, yr_num % 100) or "N/A"
 	
 	local timesplit = date_and_time and date_and_time[2] and 
 					  util.splitToArray(date_and_time[2], ":") or {}
@@ -544,6 +594,18 @@ local function parseFooterText(text, index)
 		end
 	end
 	return text	
+end
+
+local function measureTextWidth(text, font_face)
+	if not text or text == "" then return 0 end
+	local wgt = TextWidget:new{
+		padding = 0,
+		text = text,
+		face = font_face,
+	}
+	local w = wgt:getSize().w
+	wgt:free()
+	return w
 end
 
 local function getMaxWordWidth(text, font_face)
@@ -600,15 +662,23 @@ function UIManager:show(widget, ...)
 	end
 	--=================================
 	
+	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
 	local last_file = G_reader_settings:readSetting("lastfile")
-	--sleeping from the file manager, or before any book was opened, has
-	--no lastfile, and DocSettings:open(nil) is a hard error on device
-	--(it crashes in getSidecarFilename): no book, no sidecar.
-	Sidecar = last_file and BookList.getDocSettings(last_file) or nil
 	ui_instance = require("apps/reader/readerui").instance or
 				require("apps/filemanager/filemanager").instance
-	if Sidecar then
-		Sidecar:flush()
+	--sleeping from the file manager, or before any book was opened, has
+	--no valid lastfile (nil or ""), and DocSettings:open(nil) crashes on
+	--device. prefer live ui_instance.doc_settings when the active book is
+	--open, and never flush sidecars from a read-only screensaver hook.
+	Sidecar = nil
+	if type(last_file) == "string" and last_file ~= "" then
+		if ui_instance and ui_instance.document
+		   and ui_instance.document.file == last_file
+		   and ui_instance.doc_settings then
+			Sidecar = ui_instance.doc_settings
+		elseif not BookList.hasBookBeenOpened or BookList.hasBookBeenOpened(last_file) then
+			Sidecar = BookList.getDocSettings(last_file)
+		end
 	end
 	
 	--dimen roundup. the active banner style resolves the card chrome
@@ -717,7 +787,7 @@ function UIManager:show(widget, ...)
 		random_highlight = HL_SETT.add_quotations and addQuotesIfReq(random_highlight) or random_highlight
 		
 		if hl_footer_enabled then
-			footer_text_parsed = parseFooterText(HL_SETT.hl_footer_text, random_highlight_index)
+			footer_text_parsed = parseFooterText(HL_SETT.hl_footer_text, highlights_list[random_highlight_index])
 		end
 	end
 
@@ -750,7 +820,7 @@ function UIManager:show(widget, ...)
 	if highlightEnabled then
 		max_wid = math.max(max_wid, getMaxWordWidth(random_highlight, font_.highlight_font))
 		if hl_footer_enabled and footer_text_parsed then
-			max_wid = math.max(max_wid, getMaxWordWidth(footer_text_parsed, font_.footer_font) + getMaxWordWidth("— ", font_.footer_font))
+			max_wid = math.max(max_wid, getMaxWordWidth(footer_text_parsed, font_.footer_font) + measureTextWidth("— ", font_.footer_font))
 		end
 	end
 	
@@ -892,11 +962,17 @@ function UIManager:show(widget, ...)
 				content_widget,
 		}
 	end
+	local card_bg = B_SETT.background == 0 and Bb.COLOR_WHITE or
+					Bb.COLOR_BLACK
+	local card_border_color = B_SETT.border_color == 0 and Bb.COLOR_WHITE or
+							  Bb.COLOR_BLACK
+	if style.contrast_border and card_border_color == card_bg then
+		card_border_color = B_SETT.background == 0 and Bb.COLOR_BLACK or
+							Bb.COLOR_WHITE
+	end
 	local card = FrameContainer:new{
-		background = B_SETT.background == 0 and Bb.COLOR_WHITE or
-					 Bb.COLOR_BLACK,
-		color = B_SETT.border_color == 0 and Bb.COLOR_WHITE or
-				Bb.COLOR_BLACK,
+		background = card_bg,
+		color = card_border_color,
 		radius = dimen_.corner_radius,
 		margin = 0,
 		bordersize = dimen_.border_size,

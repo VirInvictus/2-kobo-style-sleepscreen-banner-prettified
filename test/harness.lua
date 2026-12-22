@@ -12,13 +12,14 @@ end
 --------------------------------------------------------------------
 -- fake widget classes
 --------------------------------------------------------------------
-local function mkclass(kind, getsize)
+local function mkclass(kind, getsize, on_new)
   local C = { _kind = kind }
   C.__index = C
   C.new = function(klass, props)
     local t = setmetatable({}, C)
     if props then for k, v in pairs(props) do rawset(t, k, v) end end
     t._kind = kind
+    if on_new then on_new(t) end
     return t
   end
   C.getSize = getsize or function(self) return self.dimen or { w = 60, h = 20 } end
@@ -40,8 +41,18 @@ local function sumChildren(self, horiz)
   return { w = w, h = h }
 end
 
-local TextWidget      = mkclass("textwidget", function(self) return { w = 8 * #(self.text or ""), h = 20 } end)
-local TextBoxWidget   = mkclass("textboxwidget", function(self) return { w = self.width or (8 * #(self.text or "")), h = self.height or 40 } end)
+local function assertFace(self)
+  assert(self.face ~= nil, tostring(self._kind) .. " requires a non-nil face (crashes in KOReader)")
+end
+
+local TextWidget      = mkclass("textwidget", function(self)
+  assertFace(self)
+  return { w = 8 * #(self.text or ""), h = 20 }
+end, assertFace)
+local TextBoxWidget   = mkclass("textboxwidget", function(self)
+  assertFace(self)
+  return { w = self.width or (8 * #(self.text or "")), h = self.height or 40 }
+end, assertFace)
 local VerticalGroup   = mkclass("verticalgroup", function(self) return sumChildren(self, false) end)
 local HorizontalGroup = mkclass("horizontalgroup", function(self) return sumChildren(self, true) end)
 local VerticalSpan    = mkclass("verticalspan", function(self) return { w = 0, h = self.width or 0 } end)
@@ -68,8 +79,15 @@ local PlainWidget     = mkclass("widget", function(self) return self.dimen or { 
 --------------------------------------------------------------------
 local sidecar
 sidecar = {
-  flush = function() end,
-  isTrue = function(_, _) return false end,
+  _flush_calls = 0,
+  _use_page_labels = false,
+  flush = function(self)
+    self._flush_calls = self._flush_calls + 1
+  end,
+  isTrue = function(self, k)
+    if k == "pagemap_use_page_labels" then return self._use_page_labels == true end
+    return false
+  end,
   readSetting = function(_, k)
     if k == "annotations" then return sidecar._annotations end
     if k == "doc_props" then return sidecar._props end
@@ -101,9 +119,10 @@ local readermenu_calls, fm_calls = 0, 0
 local ReaderMenuStub = { setUpdateItemTable = function() readermenu_calls = readermenu_calls + 1 end }
 local FileManagerMenuStub = { setUpdateItemTable = function() fm_calls = fm_calls + 1 end }
 
+local stub_screen_w, stub_screen_h = 1000, 1400
 local ScreenStub = {
-  getWidth = function() return 1000 end,
-  getHeight = function() return 1400 end,
+  getWidth = function() return stub_screen_w end,
+  getHeight = function() return stub_screen_h end,
   scaleBySize = function(_, n) return n end,
 }
 
@@ -111,6 +130,22 @@ _G._ = function(s) return s end
 _G.G_reader_settings = G_reader_settings
 
 local face_calls = {}
+local booklist_open_calls = 0
+local stub_unopened = {}
+local stub_title_text = "Test Title"
+local stub_has_notoserif = true
+local stub_blocked_fonts = {}
+local stub_known_aliases = {
+  cfont = true,
+  tfont = true,
+  infofont = true,
+  ffont = true,
+  smallinfofont = true,
+  x_smallinfofont = true,
+  xx_smallinfofont = true,
+}
+local default_month_trans = setmetatable({}, { __index = function(_, k) return k:lower() end })
+local datetime_stub = { shortMonthTranslation = default_month_trans }
 
 -- hoisted above the stubs table so the getFace closure can see it (a
 -- local is not in scope inside its own table constructor); deliberately
@@ -132,26 +167,38 @@ end })
 
 local stubs = {
   ["ffi/blitbuffer"] = bb,
-  ["apps/filemanager/filemanagerbookinfo"] = { expandString = function() return "Test Title" end },
-  ["ui/widget/booklist"] = { getDocSettings = function(file)
-    -- mirror the real DocSettings:open: a nil path is a hard error on
-    -- device (it crashes in getSidecarFilename). dot-called: (file).
-    assert(file ~= nil, "DocSettings:open(nil) crashes on device")
-    return sidecar
-  end },
-  ["datetime"] = { shortMonthTranslation = setmetatable({}, { __index = function(_, k) return k:lower() end }) },
+  ["apps/filemanager/filemanagerbookinfo"] = { expandString = function() return stub_title_text end },
+  ["ui/widget/booklist"] = {
+    hasBookBeenOpened = function(file)
+      return file ~= nil and file ~= "" and not stub_unopened[file]
+    end,
+    getDocSettings = function(file)
+      -- mirror the real DocSettings:open: a nil path is a hard error on
+      -- device (it crashes in getSidecarFilename). dot-called: (file).
+      assert(file ~= nil, "DocSettings:open(nil) crashes on device")
+      booklist_open_calls = booklist_open_calls + 1
+      return sidecar
+    end,
+  },
+  ["datetime"] = datetime_stub,
   ["device"] = { screen = ScreenStub },
   ["ui/font"] = { getFace = function(self, font, size)
     face_calls[#face_calls + 1] = { font = font, size = size }
-    -- mirror the real face loader: aliases and discovered files load,
-    -- a full path that is not on disk (stale menu pick) does not
-    if type(font) == "string" and font:find("/", 1, true) then
-      for _, p in ipairs(stub_fontlist) do
-        if p == font then return { stubface = true, name = font } end
-      end
-      return nil
+    if type(font) ~= "string" or stub_blocked_fonts[font] then return nil end
+    if stub_known_aliases[font] then
+      return { stubface = true, name = font, size = size }
     end
-    return { stubface = true, name = font }
+    if stub_has_notoserif and (font == "NotoSerif-Regular.ttf" or font == "NotoSerif-Italic.ttf") then
+      return { stubface = true, name = font, size = size }
+    end
+    -- mirror the real face loader: discovered paths load, unknown paths
+    -- or arbitrary unknown names return nil
+    if font:find("/", 1, true) then
+      for _, p in ipairs(stub_fontlist) do
+        if p == font then return { stubface = true, name = font, size = size } end
+      end
+    end
+    return nil
   end },
   ["fontlist"] = { fontlist = stub_fontlist },
   ["ffi/util"] = { template = function(fmt, ...) local t = { ... } return (tostring(fmt):gsub("%%1", tostring(t[1] or ""))) end },
@@ -162,14 +209,21 @@ local stubs = {
   ["ui/uimanager"] = UIManager,
   ["util"] = {
     trim = function(s) if not s then return s end return ((s:gsub("^%s+", "")):gsub("%s+$", "")) end,
-    splitToArray = function(str, sep)
+    splitToArray = function(str, sep, capture_empty_entity)
       local out = {}
       if not str then return out end
       local i = 1
       while true do
         local s, e = str:find(sep, i)
-        if not s then out[#out + 1] = str:sub(i) break end
-        out[#out + 1] = str:sub(i, s - 1)
+        if not s then
+          if i <= #str or capture_empty_entity then
+            out[#out + 1] = str:sub(i)
+          end
+          break
+        end
+        if i < s or capture_empty_entity ~= false then
+          out[#out + 1] = str:sub(i, s - 1)
+        end
         i = e + 1
       end
       return out
@@ -272,9 +326,13 @@ store.screensaver_message_container = "box"
 UIManager:show(w_wrong)
 ok(UIManager.passthrough == 3, "non-banner container passes through")
 store.screensaver_message_container = "banner"
+store.screensaver_show_message = false
+UIManager:show(w_wrong)
+ok(UIManager.passthrough == 4, "screensaver_show_message = false passes through")
+store.screensaver_show_message = true
 store.screensaver_type = "image_file"
 UIManager:show(w_wrong)
-ok(UIManager.passthrough == 4, "wrong screensaver_type passes through")
+ok(UIManager.passthrough == 5, "wrong screensaver_type passes through")
 store.screensaver_type = "cover"
 print("== T4: assembly per style ==")
 
@@ -357,6 +415,7 @@ do
   ok(layer._kind == "framecontainer", "no shadow layer for outlined")
   ok(layer.bordersize == 5, "extra-thick 5px border")
   ok(layer.radius == 8, "keeps rounded corners")
+  ok(layer.color ~= layer.background, "outlined border contrasts with card background under default B_SETT")
 end
 
 -- bracketed
@@ -471,6 +530,356 @@ do
     ok(#cp.widget[2][2][2][1] == 2, "no lastfile: banner renders without the highlight section")
   end
   store.lastfile = "/books/test.epub"
+end
+
+-- helper: collect all TextWidget / TextBoxWidget leaves in a widget tree
+local function collectTextWidgets(node, out)
+  out = out or {}
+  if type(node) ~= "table" then return out end
+  if node._kind == "textwidget" or node._kind == "textboxwidget" then
+    out[#out + 1] = node
+  end
+  for i = 1, #node do
+    collectTextWidgets(node[i], out)
+  end
+  if node.widget then collectTextWidgets(node.widget, out) end
+  return out
+end
+
+-- helper: load an isolated copy of the patch with source overrides (Lua 5.4 + LuaJIT)
+local load_chunk = loadstring or load
+local function runWithPatchedSource(edits, fn)
+  local f = assert(io.open(here .. "/../2-kobo-style-sleepscreen-banner.lua", "r"))
+  local src = f:read("*a")
+  f:close()
+  for _, e in ipairs(edits) do
+    local replaced, count = src:gsub(e[1], e[2], 1)
+    assert(count == 1, "expected 1 replacement for pattern: " .. e[1])
+    src = replaced
+  end
+  local saved_show = UIManager.show
+  local saved_rm = ReaderMenuStub.setUpdateItemTable
+  local saved_fm = FileManagerMenuStub.setUpdateItemTable
+  UIManager.show = function(self, widget)
+    UIManager.passthrough = UIManager.passthrough + 1
+  end
+  local chunk = assert(load_chunk(src, "patched_banner.lua"))
+  chunk()
+  local ran, err = pcall(fn)
+  UIManager.show = saved_show
+  ReaderMenuStub.setUpdateItemTable = saved_rm
+  FileManagerMenuStub.setUpdateItemTable = saved_fm
+  assert(ran, err)
+end
+
+print("== T11: read-only sidecar, live doc_settings, empty/unopened lastfile (#9) ==")
+do
+  store.screensaver_banner_style = "floating_card"
+  sidecar._flush_calls = 0
+  booklist_open_calls = 0
+  sidecar._annotations = {
+    { text = "Disk quote", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 10, chapter = "Ch 1" },
+  }
+  local w = makeWidget()
+  UIManager:show(w)
+  ok(sidecar._flush_calls == 0, "show() never calls Sidecar:flush()")
+  ok(booklist_open_calls == 1, "disk BookList.getDocSettings used when book is not open in ReaderUI")
+
+  -- empty lastfile treated like nil (no getDocSettings, no highlights)
+  booklist_open_calls = 0
+  store.lastfile = ""
+  local w_empty, cp_empty = makeWidget()
+  UIManager:show(w_empty)
+  ok(booklist_open_calls == 0, "empty lastfile skips BookList.getDocSettings")
+  ok(#cp_empty.widget[2][2][2][1] == 2, "empty lastfile renders without highlights")
+
+  -- unopened book skipped via BookList.hasBookBeenOpened
+  store.lastfile = "/books/unopened.epub"
+  stub_unopened["/books/unopened.epub"] = true
+  local w_unopened, cp_unopened = makeWidget()
+  UIManager:show(w_unopened)
+  ok(booklist_open_calls == 0, "unopened lastfile skips BookList.getDocSettings")
+  ok(#cp_unopened.widget[2][2][2][1] == 2, "unopened lastfile renders without highlights")
+  stub_unopened["/books/unopened.epub"] = nil
+
+  -- live ReaderUI.instance.doc_settings preferred without disk reopen or flush
+  store.lastfile = "/books/live.epub"
+  local live_flush = 0
+  local live_sidecar = {
+    flush = function() live_flush = live_flush + 1 end,
+    isTrue = function() return false end,
+    readSetting = function(_, k)
+      if k == "annotations" then
+        return { { text = "Live in-memory highlight", drawer = "lighten", datetime = "2026-12-20 09:15:00", pageno = 99, chapter = "Live Ch" } }
+      end
+      if k == "doc_props" then return { title = "Live Title", authors = "Live Author" } end
+      return nil
+    end,
+  }
+  stubs["apps/reader/readerui"].instance = {
+    document = { file = "/books/live.epub" },
+    doc_settings = live_sidecar,
+  }
+  local w_live, cp_live = makeWidget()
+  UIManager:show(w_live)
+  ok(booklist_open_calls == 0, "live ui_instance.doc_settings avoids BookList.getDocSettings")
+  ok(live_flush == 0, "live ui_instance.doc_settings is never flushed")
+  local texts = collectTextWidgets(cp_live.widget)
+  local saw_live = false
+  for _, tw in ipairs(texts) do
+    if tw.text and tw.text:find("Live in%-memory highlight") then saw_live = true end
+  end
+  ok(saw_live, "live in-memory highlight rendered from ui_instance.doc_settings")
+  stubs["apps/reader/readerui"].instance = nil
+  store.lastfile = "/books/test.epub"
+end
+
+print("== T12: parseFooterText filtered item, date edge cases, all tokens & page labels (#10/#4) ==")
+do
+  store.screensaver_banner_style = "floating_card"
+  sidecar._annotations = {
+    { text = "Bookmark text", drawer = nil, datetime = "2020-01-01 01:02:03", pageno = 1, pageref = "i", chapter = "Bookmark Ch" },
+    { text = "Struck highlight", drawer = "strikeout", datetime = "2021-02-02 03:04:05", pageno = 2, pageref = "ii", chapter = "Struck Ch" },
+    { text = "Actual quote", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 42, pageref = "xlii", chapter = "Real Ch" },
+  }
+  local w, cp = makeWidget()
+  UIManager:show(w)
+  local joined = ""
+  for _, tw in ipairs(collectTextWidgets(cp.widget)) do
+    joined = joined .. "\n" .. tostring(tw.text)
+  end
+  ok(joined:find("Actual quote", 1, true) ~= nil, "selected allowed highlight rendered")
+  ok(joined:find("saved on 15 aug '26 at 14:30", 1, true) ~= nil, "footer uses selected highlight's date/time, not unfiltered annotations[1]")
+
+  -- missing month translation -> N/A, not double-spaced string
+  datetime_stub.shortMonthTranslation = {}
+  local w_m, cp_m = makeWidget()
+  UIManager:show(w_m)
+  local joined_m = ""
+  for _, tw in ipairs(collectTextWidgets(cp_m.widget)) do
+    joined_m = joined_m .. "\n" .. tostring(tw.text)
+  end
+  ok(joined_m:find("saved on N/A at 14:30", 1, true) ~= nil, "missing shortMonthTranslation falls back to N/A")
+  datetime_stub.shortMonthTranslation = default_month_trans
+
+  -- invalid calendar date (Feb 30) -> N/A
+  sidecar._annotations = {
+    { text = "Bad date quote", drawer = "underscore", datetime = "2026-02-30 08:05:00", pageno = 5, chapter = "Bad Ch" },
+  }
+  local w_d, cp_d = makeWidget()
+  UIManager:show(w_d)
+  local joined_d = ""
+  for _, tw in ipairs(collectTextWidgets(cp_d.widget)) do
+    joined_d = joined_d .. "\n" .. tostring(tw.text)
+  end
+  ok(joined_d:find("saved on N/A at 08:05", 1, true) ~= nil, "invalid calendar date falls back to N/A")
+
+  -- all footer tokens + pagemap_use_page_labels (pageref vs pageno)
+  sidecar._annotations = {
+    { text = "Bookmark", drawer = nil, datetime = "2020-01-01 00:00:00", pageno = 1, pageref = "i", chapter = "Wrong" },
+    { text = "Token quote", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 42, pageref = "xlii", chapter = "Real Ch" },
+  }
+  sidecar._props = { title = "Book T", authors = "Auth A" }
+  runWithPatchedSource({
+    { 'hl_footer_text = "saved on %%DT at %%HM"', 'hl_footer_text = "%%DT|%%HM|%%PG|%%C|%%A|%%T"' },
+  }, function()
+    sidecar._use_page_labels = false
+    local wt1, cpt1 = makeWidget()
+    UIManager:show(wt1)
+    local j1 = ""
+    for _, tw in ipairs(collectTextWidgets(cpt1.widget)) do j1 = j1 .. "\n" .. tostring(tw.text) end
+    ok(j1:find("15 aug '26|14:30|42|Real Ch|Auth A|Book T", 1, true) ~= nil,
+      "all footer tokens expand with pageno when pagemap_use_page_labels is false")
+
+    sidecar._use_page_labels = true
+    local wt2, cpt2 = makeWidget()
+    UIManager:show(wt2)
+    local j2 = ""
+    for _, tw in ipairs(collectTextWidgets(cpt2.widget)) do j2 = j2 .. "\n" .. tostring(tw.text) end
+    ok(j2:find("15 aug '26|14:30|xlii|Real Ch|Auth A|Book T", 1, true) ~= nil,
+      "footer uses pageref when pagemap_use_page_labels is true")
+    sidecar._use_page_labels = false
+  end)
+  sidecar._props = { title = "Test Book", authors = "An Author" }
+end
+
+print("== T13: live screen dimensions after rotation / resize (#7) ==")
+do
+  stub_screen_w, stub_screen_h = 800, 1200
+  local cp_fw = runStyle("full_width", false)
+  ok(getCardLayer(cp_fw):getSize().w == 800, "full_width reflects updated live screen width (800)")
+  local cp_pill = runStyle("pill", true)
+  ok(getCardLayer(cp_pill):getSize().w <= 800, "pill fits updated live screen width (800)")
+  local cp_fc = runStyle("floating_card", false)
+  ok(getCardLayer(cp_fc):getSize().w <= 800, "floating_card fits updated live screen width (800)")
+  stub_screen_w, stub_screen_h = 1000, 1400
+end
+
+print("== T14: multiline TextWidget upgrade and black-on-black outlined contrast (#6/#8) ==")
+do
+  store.screensaver_banner_style = "floating_card"
+  sidecar._annotations = {
+    { text = "Line one\nLine two", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 1, chapter = "C" },
+  }
+  stub_title_text = "Short Title\nSubtitle"
+  local w, cp = makeWidget()
+  UIManager:show(w)
+  local saw_nl_in_textwidget = false
+  local saw_multiline_textbox = 0
+  for _, tw in ipairs(collectTextWidgets(cp.widget)) do
+    if tw._kind == "textwidget" and tw.text and tw.text:find("\n", 1, true) then
+      saw_nl_in_textwidget = true
+    end
+    if tw._kind == "textboxwidget" and tw.text and tw.text:find("\n", 1, true) then
+      saw_multiline_textbox = saw_multiline_textbox + 1
+    end
+  end
+  ok(not saw_nl_in_textwidget, "no TextWidget receives a string containing newline")
+  ok(saw_multiline_textbox == 2, "short multiline title and highlight both upgrade to TextBoxWidget")
+
+  -- single-line short title and highlight stay compact TextWidget
+  stub_title_text = "Brief"
+  sidecar._annotations = {
+    { text = "Short quote", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 1, chapter = "C" },
+  }
+  local ws, cps = makeWidget()
+  UIManager:show(ws)
+  local title_leaf = cps.widget[2][2][2][1][1][1]
+  ok(title_leaf._kind == "textwidget", "single-line short title stays in compact TextWidget")
+  stub_title_text = "Test Title"
+
+  -- footer long-word expansion accounts for the trailing space in "— "
+  runWithPatchedSource({
+    { 'hl_footer_text = "saved on %%DT at %%HM"', 'hl_footer_text = "%%T"' },
+  }, function()
+    sidecar._annotations = {
+      { text = "Short", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 1, chapter = "C" },
+    }
+    local long_word = string.rep("Z", 75) -- 600px > default hl_on text width
+    sidecar._props = { title = long_word, authors = "A" }
+    local wf, cpf = makeWidget("p1")
+    UIManager:show(wf)
+    local footer_leaf
+    for _, tw in ipairs(collectTextWidgets(cpf.widget)) do
+      if tw.text == long_word then footer_leaf = tw end
+    end
+    ok(footer_leaf ~= nil and footer_leaf._kind == "textwidget",
+      "long footer word expands max_wid including trailing space of em-dash prefix without wrapping")
+    sidecar._props = { title = "Test Book", authors = "An Author" }
+  end)
+
+  -- black-on-black outlined style also enforces contrasting white border
+  runWithPatchedSource({
+    { "border_color = 0,", "border_color = 1," },
+    { "background = 0,", "background = 1," },
+  }, function()
+    local cp_dark = runStyle("outlined", false)
+    local layer = getCardLayer(cp_dark)
+    ok(layer.background == "BLACK" and layer.color == "WHITE",
+      "outlined style enforces contrasting white border on dark background")
+  end)
+end
+
+print("== T15: missing NotoSerif falls back to cfont; font extensions recognized (#5) ==")
+do
+  store.screensaver_banner_style = "floating_card"
+  sidecar._annotations = {
+    { text = "Fallback quote", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 1, chapter = "C" },
+  }
+  stub_has_notoserif = false
+  for _, p in ipairs(stub_fontlist) do stub_blocked_fonts[p] = true end
+  face_calls = {}
+  local w = makeWidget()
+  local ran, err = pcall(UIManager.show, UIManager, w)
+  ok(ran, "show() succeeds via cfont when NotoSerif-* and configured fonts are unavailable (" .. tostring(err) .. ")")
+  ok(used("cfont"), "cfont used as final fallback")
+
+  -- case-insensitive KOReader font extensions are treated as missing filenames, not aliases
+  face_calls = {}
+  for _, bad in ipairs({ "Missing.otf", "Missing.OTF", "Missing.TTF", "Missing.woff2" }) do
+    store.screensaver_banner_title_font = bad
+    local wb = makeWidget()
+    UIManager:show(wb)
+    ok(not used(bad), "missing font filename " .. bad .. " is not passed to Font:getFace as alias")
+  end
+  store.screensaver_banner_title_font = "tfont"
+  face_calls = {}
+  UIManager:show(makeWidget())
+  ok(used("tfont"), "valid KOReader alias tfont passes through resolveFontPath")
+  store.screensaver_banner_title_font = nil
+  stub_blocked_fonts = {}
+  stub_has_notoserif = true
+end
+
+print("== T16: positive types, multi-highlight non-repeat, quotes, dynamic width (#4) ==")
+do
+  -- positive document_cover and random_image interception
+  store.screensaver_banner_style = "floating_card"
+  sidecar._annotations = {}
+  for _, stype in ipairs({ "document_cover", "random_image" }) do
+    store.screensaver_type = stype
+    local w, cp = makeWidget()
+    UIManager:show(w)
+    ok(cp.horizontal_position == 0 and getCardLayer(cp)._kind == "overlapgroup",
+      "screensaver_type=" .. stype .. " triggers banner restyling")
+  end
+  store.screensaver_type = "cover"
+
+  -- highlightCount >= 2 never repeats back-to-back
+  sidecar._annotations = {
+    { text = "Quote Alpha", drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 1, chapter = "C1" },
+    { text = "Quote Beta", drawer = "lighten", datetime = "2026-08-15 14:31:00", pageno = 2, chapter = "C2" },
+  }
+  local prev_q = nil
+  local repeated = false
+  for _ = 1, 12 do
+    local w, cp = makeWidget()
+    UIManager:show(w)
+    local found_q
+    for _, tw in ipairs(collectTextWidgets(cp.widget)) do
+      if tw.text and (tw.text:find("Quote Alpha", 1, true) or tw.text:find("Quote Beta", 1, true)) then
+        found_q = tw.text
+      end
+    end
+    if prev_q and found_q == prev_q then repeated = true end
+    prev_q = found_q
+  end
+  ok(not repeated, "multi-highlight selection never repeats back-to-back")
+
+  -- addQuotesIfReq: adds curly quotes when absent, preserves existing ASCII/curly/guillemet quotes
+  local quote_cases = {
+    { raw = "Plain text", expect = "“Plain text”" },
+    { raw = '"ASCII quoted"', expect = '"ASCII quoted"' },
+    { raw = "“Curly quoted”", expect = "“Curly quoted”" },
+    { raw = "«French quoted»", expect = "«French quoted»" },
+  }
+  for _, qc in ipairs(quote_cases) do
+    sidecar._annotations = {
+      { text = qc.raw, drawer = "underscore", datetime = "2026-08-15 14:30:00", pageno = 1, chapter = "C" },
+    }
+    local w, cp = makeWidget()
+    UIManager:show(w)
+    local matched = false
+    for _, tw in ipairs(collectTextWidgets(cp.widget)) do
+      if tw.text == qc.expect then matched = true end
+    end
+    ok(matched, "quote handling for: " .. qc.raw)
+  end
+
+  -- dynamic width expansion past max_width_hl_off (400px) and clamping at absolute_max
+  sidecar._annotations = {}
+  stub_title_text = string.rep("W", 70) -- 560px > 400px default, < 948px absolute_max
+  local w_exp, cp_exp = makeWidget("p1")
+  UIManager:show(w_exp)
+  local card_exp_w = getCardLayer(cp_exp)[2]:getSize().w
+  ok(card_exp_w > 400 and card_exp_w <= 1000, "long single word expands card past 40% max_width_hl_off")
+
+  stub_title_text = string.rep("X", 200) -- 1600px > 1000px screen_w -> clamped
+  local w_clmp, cp_clmp = makeWidget("p1")
+  UIManager:show(w_clmp)
+  local card_clmp_w = getCardLayer(cp_clmp)[2]:getSize().w
+  ok(card_clmp_w <= 1000, "huge single word clamps card width within screen_w (" .. tostring(card_clmp_w) .. ")")
+  stub_title_text = "Test Title"
 end
 
 print(string.format("\n%d passed, %d failed", PASS, FAIL))

@@ -21,7 +21,7 @@ This roadmap tracks the development phases for turning the static user patch int
 
 ## Testing
 
-`test/harness.lua` stubs KOReader's widget modules and exercises the patch headlessly: order-table menu registration, style persistence and fallback, `UIManager:show` pass-through guards, per-style card assembly with layout assertions, and draw-time font resolution (70 checks). Run it under **both** Lua 5.4 and LuaJIT: `lua test/harness.lua` (CI does the same on every push). On-device visual verification per style is still worthwhile.
+`test/harness.lua` stubs KOReader's widget modules and exercises the patch headlessly: order-table menu registration, style persistence and fallback, `UIManager:show` pass-through guards, per-style card assembly with layout assertions, and draw-time font resolution (111 checks). Run it under **both** Lua 5.4 and LuaJIT: `lua test/harness.lua` (CI does the same on every push). On-device visual verification per style is still worthwhile.
 
 ### Final audit 2026-09-14 (THE FINAL AUDIT: NEW findings, one line each; full detail in audit-final/2-kobo-style-sleepscreen-banner-prettified/FINAL-REPORT.md)
 

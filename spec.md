@@ -1,6 +1,6 @@
 # Spec: Kobo-style Sleepscreen Banner (Prettified)
 
-Status: implemented through **v2.1.4**. Reference device: jailbroken Kindle
+Status: implemented through **v2.1.5**. Reference device: jailbroken Kindle
 PaperWhite 6, KOReader v2026.07.2 (device-source verifications dated
 2026-09-14 are against this tree).
 
@@ -45,7 +45,7 @@ the KOReader UI font face.
 | `floating_card` | yes | `B_SETT` | `B_SETT.radius` | offset, same radius | yes | classic look, default |
 | `pill`          | yes | `B_SETT` | height/2       | offset, same radius | yes | side padding grows to the cap radius (screen-limited) so text never sits on a curve |
 | `full_width`    | yes | `B_SETT` | 0             | off               | none         | card spans `screen_w` via LeftContainer; `max_width_*` ignored |
-| `outlined`      | yes | 5 px    | `B_SETT.radius` | off             | yes          | ghost card |
+| `outlined`      | yes | 5 px    | `B_SETT.radius` | off             | yes          | ghost card; enforces a contrasting border color when `B_SETT.border_color == B_SETT.background` |
 | `bracketed`     | yes | 0       | 0             | off               | yes          | menu label **"Flat box"**: bare solid backing; id kept from v2.1.0 for settings compatibility |
 
 ## 4. Settings menu
@@ -67,12 +67,16 @@ the KOReader UI font face.
   non-empty trimmed text. Drawer names are KOReader's real ones
   (`lighten`, `underscore`, `strikeout`, `invert`; verified against the
   v2026.07.2 sources).
-- With no `lastfile` (sleep from the file manager, or no book opened
-  yet) the sidecar is skipped entirely and the highlight section stays
-  off; `DocSettings:open(nil)` is a hard error on device.
+- With no valid `lastfile` (`nil`, `""`, or unopened per `BookList.hasBookBeenOpened`),
+  the sidecar is skipped entirely and the highlight section stays off;
+  `DocSettings:open(nil)` is a hard error on device.
+- Sidecar access during sleep-screen rendering is strictly read-only
+  (never calls `:flush()`), preferring live `ui_instance.doc_settings`
+  when the active `ReaderUI` document matches `lastfile`.
 - If none survive, the entire highlight section (accent rule, quote,
   footer) is skipped.
-- The shown highlight is randomized but never repeats back-to-back.
+- The shown highlight is randomized but never repeats back-to-back, and
+  footer attribution reads metadata directly from the selected highlight.
 
 ## 6. Compatibility
 
