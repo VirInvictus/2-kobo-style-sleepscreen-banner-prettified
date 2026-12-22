@@ -5,9 +5,9 @@ This roadmap tracks the development phases for turning the static user patch int
 ## Phase 1: Dynamic Settings & Styles ✅ (shipped in v2.1.0)
 *Context: Based on architectural research, the patch currently hardcodes a single "Floating Card" layout. We can expand this into multiple selectable styles by hooking into KOReader's menu system.*
 
-- [x] **Menu Integration:** Hook into the settings menu (v2.1.1: the entry lives at the bottom of the Settings tab as **Banner style**).
-  - *Implemented:* the patch wraps `setUpdateItemTable` on `ReaderMenu` and `FileManagerMenu` and registers a top-level `banner_style` key in the menu order table *before* the original builder runs; MenuSorter silently drops any item missing from the order, so this is the only reliable injection point. Same approach as the community ui-font patch. (KOReader loads plugin files with `dofile`, so monkey-patching the plugin module itself is unreliable; the menu modules are `require`-loaded core modules, so patching them sticks.)
-- [x] **Style Switcher UI:** **Settings → Banner style → Message style**, radio-style picker for the five looks, persisted in `G_reader_settings` (`screensaver_banner_style`). Applies from the next sleep, no restart. Falls back to `B_SETT.style` when no menu choice has been made. (Bonus, v2.1.1: per-role **font pickers** under Banner style → Fonts.)
+- [x] **Menu Integration:** Hook into the settings menu (v2.1.1: top-level Settings tab; v2.2.0: moved into **Gear → Screen → Sleep screen → Banner style** right after **Sleep screen message**).
+  - *Implemented:* the patch post-hooks `setUpdateItemTable` on `ReaderMenu` and `FileManagerMenu` and locates the live `screensaver` node via `MenuSorter:findById(self.tab_item_table, "screensaver")`, inserting **Banner style** without mutating menu order tables or matching translated labels. (KOReader loads plugin files with `dofile`, so monkey-patching the plugin module itself is unreliable; the menu modules are `require`-loaded core modules, so patching them sticks.)
+- [x] **Style Switcher UI:** **Gear → Screen → Sleep screen → Banner style → Message style**, radio-style picker for the five looks, persisted in `G_reader_settings` (`screensaver_banner_style`). Applies from the next sleep, no restart. Falls back to `B_SETT.style` when no menu choice has been made. (Bonus, v2.1.1: per-role **font pickers** under Banner style → Fonts.)
 - [x] **Implement 'Floating Card' Style:** Default. Behaviour unchanged from v2.0.3.
 - [x] **Implement 'Pill / Badge' Style:** Radius computed from the assembled card's height (`radius = height / 2`); the drop shadow follows the same radius.
 - [x] **Implement 'Full-Width' Style:** Card stretched to `screen_w` via a `LeftContainer`, zero margins, square corners, no shadow; text uses all the width the chrome leaves over (`max_width_hl_*` percentages don't apply in this style).
@@ -21,7 +21,7 @@ This roadmap tracks the development phases for turning the static user patch int
 
 ## Testing
 
-`test/harness.lua` stubs KOReader's widget modules and exercises the patch headlessly: order-table menu registration, style persistence and fallback, `UIManager:show` pass-through guards, per-style card assembly with layout assertions, and draw-time font resolution (117 checks). Run it under **both** Lua 5.4 and LuaJIT: `lua test/harness.lua` (CI does the same on every push).
+`test/harness.lua` stubs KOReader's widget modules and exercises the patch headlessly: `MenuSorter:findById` menu injection, style persistence and fallback, `UIManager:show` pass-through guards, per-style card assembly with layout assertions, and draw-time font resolution (132 checks). Run it under **both** Lua 5.4 and LuaJIT: `lua test/harness.lua` (CI does the same on every push).
 
 ## Open Verification
 

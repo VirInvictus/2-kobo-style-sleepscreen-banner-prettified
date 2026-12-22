@@ -2,6 +2,18 @@
 --redesigns the inbuilt 'banner' type sleep screen message to
 --make it look like the kobo lockscreen tag.
 
+--[ v2.2.0 ]
+--menu: move Banner style into Gear -> Screen -> Sleep screen right after
+--Sleep screen message via MenuSorter:findById post-hook on ReaderMenu
+--and FileManagerMenu, removing menu-order mutations (#20)
+--fonts/config: discover fonts via FontList:getFontList() when available,
+--disambiguate duplicate font basenames in the picker with parent folder,
+--and guard nil B_SETT.max_height / B_SETT.shadow_gray_level (#11)
+--layout: add symmetric bottom margin span and include shadow_offset in
+--pill cap-padding and absolute_max horizontal budgets (#12)
+--docs: sync README, spec, and AGENTS with Sleep screen menu placement
+--and verified KOReader invariants (#14)
+
 --[ v2.1.6 ]
 --refactor: decompose UIManager:show into focused file-local helpers with
 --explicit parameters, centralize card color resolution, and remove
@@ -231,9 +243,16 @@ end
 local ok_fontlist, FontList = pcall(require, "fontlist")
 if not ok_fontlist or type(FontList) ~= "table" then FontList = nil end
 
+local function getDiscoveredFonts()
+	if not FontList then return nil end
+	local list = FontList.getFontList and FontList:getFontList() or FontList.fontlist
+	return type(list) == "table" and list or nil
+end
+
 local FONT_PATHS = {}
-if FontList and type(FontList.fontlist) == "table" then
-	for _, path in ipairs(FontList.fontlist) do
+local discovered_fonts = getDiscoveredFonts()
+if discovered_fonts then
+	for _, path in ipairs(discovered_fonts) do
 		if type(path) == "string" then
 			local base = path:match("([^/\\]+)$")
 			if base and not FONT_PATHS[base] then FONT_PATHS[base] = path end
@@ -285,14 +304,16 @@ local function getFontFace(setting_key, config_name, size, fallback_alias, fallb
 		or Font:getFace("cfont", fallback_size)
 end
 --------------------------------------------------------------------
--- Settings menu integration. KOReader builds the menu by merging
--- menu_items with an order table (MenuSorter) inside
--- setUpdateItemTable; items missing from the order never reach the
--- menu at all. Following the device-proven pattern of the ui-font
--- patch: register a top-level key and slip it into the order table
--- *before* the original builder runs.
+-- Settings menu integration. KOReader builds Sleep screen inside
+-- setUpdateItemTable and merges it into self.tab_item_table via
+-- MenuSorter:mergeAndSort. Post-hook setUpdateItemTable on the core
+-- ReaderMenu and FileManagerMenu modules and locate the live
+-- "screensaver" node by stable internal id via MenuSorter:findById,
+-- inserting Banner style right after Sleep screen message without
+-- mutating menu order tables or matching translated text.
 --------------------------------------------------------------------
 local T = require("ffi/util").template
+local unpack_fn = table.unpack or unpack
 local BANNER_MENU_ID = "banner_style"
 
 local BANNER_FONT_ROLES = {
@@ -361,22 +382,37 @@ local function buildFontRoleItem(role)
 								radio = true,
 						},
 				}
-				if FontList and type(FontList.fontlist) == "table" then
-					--sorted by basename so pickers are usable with big
-					--font collections (fontlist order is filesystem-order)
-					local fonts = {}
-					for _, path in ipairs(FontList.fontlist) do
+				local font_list = getDiscoveredFonts()
+				if font_list then
+					--sorted by label so pickers are usable with big
+					--font collections (fontlist order is filesystem-order);
+					--duplicate basenames carry their parent folder name.
+					local counts = {}
+					local raw_fonts = {}
+					for _, path in ipairs(font_list) do
 						if type(path) == "string" then
 							local base = path:match("([^/\\]+)$") or path
-							table.insert(fonts, { base = base, path = path })
+							counts[base] = (counts[base] or 0) + 1
+							table.insert(raw_fonts, { base = base, path = path })
 						end
 					end
+					local fonts = {}
+					for _, font in ipairs(raw_fonts) do
+						local label = font.base
+						if counts[font.base] > 1 then
+							local parent = font.path:match("([^/\\]+)[/\\][^/\\]+$")
+							label = parent and (parent .. "/" .. font.base) or font.path
+						end
+						table.insert(fonts, { label = label, path = font.path })
+					end
 					table.sort(fonts, function(a, b)
-						return a.base:lower() < b.base:lower()
+						local al, bl = a.label:lower(), b.label:lower()
+						if al ~= bl then return al < bl end
+						return a.path:lower() < b.path:lower()
 					end)
 					for _, font in ipairs(fonts) do
 						table.insert(items, {
-								text = font.base,
+								text = font.label,
 								checked_func = function()
 									return G_reader_settings:readSetting(role.key) == font.path
 								end,
@@ -397,6 +433,7 @@ end
 
 local function buildBannerMenu()
 	return {
+			id = BANNER_MENU_ID,
 			text = _("Banner style"),
 			help_text = _("Look and fonts of the message banner drawn over the sleep screen wallpaper."),
 			sub_item_table = {
@@ -417,19 +454,16 @@ local function buildBannerMenu()
 	}
 end
 
-local function orderHasBannerEntry(order)
-	if type(order) ~= "table" or type(order.setting) ~= "table" then
-		return true --malformed; don't touch it
-	end
-	for _, key in ipairs(order.setting) do
-		if key == BANNER_MENU_ID then
+local function subTableHasBannerEntry(sub_table)
+	for _, item in ipairs(sub_table) do
+		if type(item) == "table" and item.id == BANNER_MENU_ID then
 			return true
 		end
 	end
 	return false
 end
 
-local function hookBannerMenu(module_path, order_path)
+local function hookBannerMenu(module_path)
 	pcall(function()
 		local menu_module = require(module_path)
 		if not menu_module or not menu_module.setUpdateItemTable then
@@ -437,23 +471,35 @@ local function hookBannerMenu(module_path, order_path)
 		end
 		local og_setUpdateItemTable = menu_module.setUpdateItemTable
 		menu_module.setUpdateItemTable = function(self, ...)
-			--register BEFORE the original merges menu_items with the
-			--order table, or MenuSorter will silently drop the entry
+			local rets = { og_setUpdateItemTable(self, ...) }
 			pcall(function()
-				local ok_order, order = pcall(require, order_path)
-				if ok_order and not orderHasBannerEntry(order) then
-					table.insert(order.setting, "----------------------------")
-					table.insert(order.setting, BANNER_MENU_ID)
+				local ok_ms, MenuSorter = pcall(require, "ui/menusorter")
+				if not ok_ms or type(MenuSorter) ~= "table" or not MenuSorter.findById then
+					return
 				end
-				self.menu_items[BANNER_MENU_ID] = buildBannerMenu()
+				if type(self) ~= "table" or type(self.tab_item_table) ~= "table" then
+					return
+				end
+				local ss = MenuSorter:findById(self.tab_item_table, "screensaver")
+				if ss and type(ss.sub_item_table) == "table"
+				   and not subTableHasBannerEntry(ss.sub_item_table) then
+					-- insert right after Sleep screen message (index 3); add
+					-- a separator when Reader's "Do not show cover" follows.
+					local pos = math.min(#ss.sub_item_table + 1, 3)
+					local entry = buildBannerMenu()
+					if pos <= #ss.sub_item_table then
+						entry.separator = true
+					end
+					table.insert(ss.sub_item_table, pos, entry)
+				end
 			end)
-			og_setUpdateItemTable(self, ...)
+			return unpack_fn(rets)
 		end
 	end)
 end
 
-hookBannerMenu("apps/reader/modules/readermenu", "ui/elements/reader_menu_order")
-hookBannerMenu("apps/filemanager/filemanagermenu", "ui/elements/filemanager_menu_order")
+hookBannerMenu("apps/reader/modules/readermenu")
+hookBannerMenu("apps/filemanager/filemanagermenu")
 
 local function resolveCardColors(style)
 	local is_dark = B_SETT.background == 1
@@ -852,15 +898,16 @@ local function wrapInStyledCard(content_widget, style, dimen, screen_w, colors)
 		padding = dimen.padding,
 		card_inner,	--positional child: FrameContainer reads self[1]
 	}
+	local shadow_off = (style.shadow and B_SETT.shadow_enabled) and dimen.shadow_offset or 0
 	if style.radius_from_height then
 		-- pill: round the card into a lozenge once its height is known,
 		-- then widen the side padding up to the cap radius (as far as the
-		-- screen allows) so the text sits on the straight section of the
-		-- pill instead of spilling onto the curves.
+		-- screen allows, accounting for drop shadow) so the text sits on
+		-- the straight section of the pill instead of spilling onto the curves.
 		local half_h = math.floor(card:getSize().h / 2)
 		local content_w = card[1]:getSize().w
 		local max_pad_x = math.floor(
-			(screen_w - 2 * dimen.margin - content_w - 2 * dimen.border_size) / 2)
+			(screen_w - 2 * dimen.margin - content_w - 2 * dimen.border_size - shadow_off) / 2)
 		local pad_x = math.max(dimen.padding, math.min(half_h, max_pad_x))
 		card.padding_left = pad_x
 		card.padding_right = pad_x
@@ -869,11 +916,12 @@ local function wrapInStyledCard(content_widget, style, dimen, screen_w, colors)
 	-- composite a hard offset drop shadow behind the card so it reads
 	-- as a card floating above the cover.
 	local card_layer = card
-	if style.shadow and B_SETT.shadow_enabled then
+	if shadow_off > 0 then
 		local csize = card:getSize()
-		local off = dimen.shadow_offset
-		local shadow_gray = Bb["COLOR_GRAY_" .. B_SETT.shadow_gray_level] or
-							Bb.COLOR_GRAY_4
+		local off = shadow_off
+		local shadow_gray = (B_SETT.shadow_gray_level
+			and Bb["COLOR_GRAY_" .. tostring(B_SETT.shadow_gray_level)])
+			or Bb.COLOR_GRAY_4
 		local shadow_box = FrameContainer:new{
 			background = shadow_gray,
 			radius = card.radius,
@@ -899,13 +947,15 @@ local function wrapInStyledCard(content_widget, style, dimen, screen_w, colors)
 	end
 
 	-- restore the outer gap the card's margin used to provide, as leading
-	-- spans, so the card + shadow isn't flush against the screen edge.
+	-- and trailing spans, so top- and bottom-aligned banners keep symmetric
+	-- clearance from the screen edges.
 	return HorizontalGroup:new{
 		HorizontalSpan:new{ width = dimen.margin },
 		VerticalGroup:new{
 			align = "left",
 			VerticalSpan:new{ width = dimen.margin },
 			card_layer,
+			VerticalSpan:new{ width = dimen.margin },
 		},
 	}
 end
@@ -984,11 +1034,14 @@ function UIManager:show(widget, ...)
 		end
 	end
 
-	-- Ensure max_wid doesn't exceed screen width (minus overflow padding)
-	local absolute_max = highlightEnabled and (screen_w - overflow_w_hl) or (screen_w - overflow_w)
+	-- Ensure max_wid doesn't exceed screen width (minus overflow padding
+	-- and drop-shadow peek)
+	local shadow_off = (style.shadow and B_SETT.shadow_enabled) and dimen_.shadow_offset or 0
+	local absolute_max = (highlightEnabled and (screen_w - overflow_w_hl) or (screen_w - overflow_w)) - shadow_off
 	max_wid = math.min(max_wid, absolute_max)
 
-	local max_height = B_SETT.max_height >= 20 and
+	local max_height = B_SETT.max_height and
+						B_SETT.max_height >= 20 and
 						B_SETT.max_height <= 100 and
 						(B_SETT.max_height / 100 * screen_h) or
 						screen_h * 0.5

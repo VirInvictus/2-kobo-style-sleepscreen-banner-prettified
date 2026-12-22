@@ -116,8 +116,69 @@ UIManager.show = function(self, widget)
 end
 
 local readermenu_calls, fm_calls = 0, 0
-local ReaderMenuStub = { setUpdateItemTable = function() readermenu_calls = readermenu_calls + 1 end }
-local FileManagerMenuStub = { setUpdateItemTable = function() fm_calls = fm_calls + 1 end }
+local function buildScreensaverTab(with_doc_toggle)
+  local ss_items = {
+    { text = "Wallpaper", sub_item_table = {} },
+    { text = "Sleep screen message", sub_item_table = {} },
+  }
+  if with_doc_toggle then
+    ss_items[3] = { text = "Do not show this book cover on sleep screen" }
+  end
+  return {
+    {
+      id = "setting",
+      {
+        id = "screen",
+        sub_item_table = {
+          { id = "screensaver", text = "Sleep screen", sub_item_table = ss_items },
+        },
+      },
+    },
+  }
+end
+
+local ReaderMenuStub = {
+  setUpdateItemTable = function(self)
+    readermenu_calls = readermenu_calls + 1
+    if not self._preserve_tab then
+      self.tab_item_table = buildScreensaverTab(true)
+    end
+  end,
+}
+local FileManagerMenuStub = {
+  setUpdateItemTable = function(self)
+    fm_calls = fm_calls + 1
+    if not self._preserve_tab then
+      self.tab_item_table = buildScreensaverTab(false)
+    end
+  end,
+}
+
+-- mirror real KOReader MenuSorter:findById traversal (ui/menusorter.lua:206-231)
+local MenuSorterStub = {}
+function MenuSorterStub:findById(tbl, needle_id)
+  local items = {}
+  for _, item in pairs(tbl) do
+    if item ~= "KOMenu:menu_buttons" then
+      table.insert(items, item)
+    end
+  end
+  local k, v = next(items, nil)
+  while k do
+    local id_match = type(v) == "table" and v.id == needle_id
+    local sub_table = type(v) == "table" and (v.sub_item_table or v)
+    if id_match then
+      return v
+    elseif type(sub_table) == "table" then
+      for _, item in pairs(sub_table) do
+        if type(item) == "table" and item.id then
+          table.insert(items, item)
+        end
+      end
+    end
+    k, v = next(items, k)
+  end
+end
 
 local stub_screen_w, stub_screen_h = 1000, 1400
 local ScreenStub = {
@@ -200,10 +261,14 @@ local stubs = {
     end
     return nil
   end },
-  ["fontlist"] = { fontlist = stub_fontlist },
+  ["fontlist"] = {
+    fontlist = stub_fontlist,
+    getFontList = function(self) return self.fontlist end,
+  },
+  ["ui/menusorter"] = MenuSorterStub,
   ["ffi/util"] = { template = function(fmt, ...) local t = { ... } return (tostring(fmt):gsub("%%1", tostring(t[1] or ""))) end },
   ["ui/elements/reader_menu_order"] = { setting = { "screen", "status_bar" } },
-  ["ui/elements/filemanager_menu_order"] = { setting = { "screensaver", "status_bar" } },
+  ["ui/elements/filemanager_menu_order"] = { setting = { "screen", "status_bar" } },
   ["ui/size"] = { padding = { large = 10 } },
   ["ui/geometry"] = { new = function(_, t) return t end },
   ["ui/uimanager"] = UIManager,
@@ -261,27 +326,48 @@ print("== T1: menu hooks installed ==")
 ok(ReaderMenuStub.setUpdateItemTable ~= og_readermenu_set, "readermenu.setUpdateItemTable wrapped")
 ok(FileManagerMenuStub.setUpdateItemTable ~= og_fm_set, "filemanagermenu.setUpdateItemTable wrapped")
 
-print("== T2: banner menu registered via order tables ==")
+print("== T2: banner menu injected into Gear -> Screen -> Sleep screen (#20) ==")
 local reader_order = stubs["ui/elements/reader_menu_order"]
 local fm_order = stubs["ui/elements/filemanager_menu_order"]
 local mi = { menu_items = {} }
 ReaderMenuStub.setUpdateItemTable(mi)
-ok(mi.menu_items.banner_style ~= nil, "banner_style present in menu_items")
-local ord = reader_order.setting
-ok(ord[#ord] == "banner_style", "order.setting ends with banner_style")
-ok(ord[#ord - 1] == "----------------------------", "separator before banner_style")
+local r_ss = MenuSorterStub:findById(mi.tab_item_table, "screensaver")
+ok(r_ss ~= nil and #r_ss.sub_item_table == 4, "Reader Sleep screen has 4 entries after injection")
+ok(r_ss.sub_item_table[3] and r_ss.sub_item_table[3].id == "banner_style",
+  "Reader places Banner style at index 3 right after Sleep screen message")
+ok(r_ss.sub_item_table[3].separator == true,
+  "Reader sets separator on Banner style above Do not show cover toggle")
+ok(r_ss.sub_item_table[4] and r_ss.sub_item_table[4].text == "Do not show this book cover on sleep screen",
+  "Reader preserves Do not show cover toggle at index 4")
+ok(#reader_order.setting == 2, "reader_menu_order.setting is not mutated")
+ok(mi.menu_items.banner_style == nil, "top-level menu_items is not polluted")
+
+-- idempotency when setUpdateItemTable runs again on the same tab_item_table
+mi._preserve_tab = true
 ReaderMenuStub.setUpdateItemTable(mi)
 local count = 0
-for _, k in ipairs(ord) do if k == "banner_style" then count = count + 1 end end
-ok(count == 1, "no duplicate order entries on rebuild")
+for _, item in ipairs(r_ss.sub_item_table) do
+  if type(item) == "table" and item.id == "banner_style" then count = count + 1 end
+end
+ok(count == 1, "no duplicate banner_style entry on rebuild")
+
 local mi2 = { menu_items = {} }
 FileManagerMenuStub.setUpdateItemTable(mi2)
-ok(mi2.menu_items.banner_style ~= nil, "FM build also registers banner_style")
-ok(fm_order.setting[#fm_order.setting] == "banner_style", "FM order patched too")
+local fm_ss = MenuSorterStub:findById(mi2.tab_item_table, "screensaver")
+ok(fm_ss ~= nil and #fm_ss.sub_item_table == 3, "File Manager Sleep screen has 3 entries after injection")
+ok(fm_ss.sub_item_table[3] and fm_ss.sub_item_table[3].id == "banner_style",
+  "FM places Banner style at index 3 right after Sleep screen message")
+ok(not fm_ss.sub_item_table[3].separator, "FM omits trailing separator when no toggle follows")
+ok(#fm_order.setting == 2, "filemanager_menu_order.setting is not mutated")
 ok(readermenu_calls == 2, "readermenu wrapper delegates to original setUpdateItemTable")
 ok(fm_calls == 1, "filemanagermenu wrapper delegates to original setUpdateItemTable")
 
-local bs = mi.menu_items.banner_style
+-- safe no-op when screensaver is absent/disabled
+local mi_disabled = { menu_items = {}, _preserve_tab = true, tab_item_table = { { id = "setting", { id = "screen", sub_item_table = {} } } } }
+local ran_dis, err_dis = pcall(ReaderMenuStub.setUpdateItemTable, mi_disabled)
+ok(ran_dis, "missing/disabled screensaver node degrades cleanly (" .. tostring(err_dis) .. ")")
+
+local bs = r_ss.sub_item_table[3]
 ok(bs.text == "Banner style", "entry text")
 local sub = bs.sub_item_table
 ok(sub[1] and sub[1].text == "Message style" and #sub[1].sub_item_table == 6, "Message style: Default reset + 5 looks")
@@ -892,6 +978,70 @@ do
   ok(code_body:find("\nlocal ui_instance", 1, true) == nil, "no module-level ui_instance upvalue")
   ok(code_body:find("cap_padding", 1, true) == nil, "dead cap_padding flag removed")
   ok(code_body:find("style%.frame") == nil and code_body:find("frame = true", 1, true) == nil, "dead style.frame flag removed")
+end
+
+print("== T18: duplicate font basenames, getFontList(), and B_SETT nil guards (#11) ==")
+do
+  -- duplicate basename in FontList shows parent_dir/basename; unique basenames stay bare
+  local orig_list = stubs["fontlist"].fontlist
+  local dup_list = {
+    "/usr/share/fonts/system/NotoSans-Regular.ttf",
+    "/mnt/us/koreader/fonts/noto/NotoSans-Regular.ttf",
+    "/mnt/us/koreader/fonts/relaxed-core-fonts/Libron_R-Bold.ttf",
+  }
+  local get_font_list_calls = 0
+  stubs["fontlist"].fontlist = nil -- prove getFontList() is used rather than raw .fontlist
+  stubs["fontlist"].getFontList = function()
+    get_font_list_calls = get_font_list_calls + 1
+    return dup_list
+  end
+  local picker_items = sub[2].sub_item_table[1].sub_item_table_func()
+  ok(get_font_list_calls >= 1, "font picker discovers fonts through FontList:getFontList()")
+  local labels = {}
+  for i = 2, #picker_items do labels[picker_items[i].text] = true end
+  ok(labels["Libron_R-Bold.ttf"] == true, "unique font basename stays bare")
+  ok(labels["noto/NotoSans-Regular.ttf"] == true and labels["system/NotoSans-Regular.ttf"] == true,
+    "duplicate font basenames disambiguated with parent folder")
+  stubs["fontlist"].fontlist = orig_list
+  stubs["fontlist"].getFontList = function(self) return self.fontlist end
+
+  -- B_SETT.max_height = nil and B_SETT.shadow_gray_level = nil degrade cleanly
+  runWithPatchedSource({
+    { "max_height = 50,", "max_height = nil," },
+    { "shadow_gray_level = 5,", "shadow_gray_level = nil," },
+  }, function()
+    local ran_nil, err_nil = pcall(runStyle, "floating_card", true)
+    ok(ran_nil, "nil B_SETT.max_height and shadow_gray_level degrade to defaults (" .. tostring(err_nil) .. ")")
+  end)
+end
+
+print("== T19: symmetric bottom margin and shadow-offset width budget (#12) ==")
+do
+  local cp_fc = runStyle("floating_card", false)
+  local _, vg_fc = getCardLayer(cp_fc)
+  ok(#vg_fc == 3 and vg_fc[1]._kind == "verticalspan" and vg_fc[3]._kind == "verticalspan",
+    "floating_card outer VerticalGroup has leading and trailing margin spans")
+  ok(vg_fc[1].width == vg_fc[3].width and vg_fc[3].width == 10,
+    "bottom margin span matches top margin (10px)")
+
+  local cp_fw = runStyle("full_width", false)
+  local _, vg_fw = getCardLayer(cp_fw)
+  ok(vg_fw[3].width == 0, "full_width bottom margin stays 0px flush")
+
+  -- shadow_offset > margin: wide card + shadow stays within screen_w
+  runWithPatchedSource({
+    { "margin = 10,", "margin = 2," },
+    { "shadow_offset = 6,", "shadow_offset = 12," },
+  }, function()
+    stub_title_text = string.rep("W", 200)
+    local cp_wide_fc = runStyle("floating_card", false)
+    ok(cp_wide_fc.widget:getSize().w <= 1000,
+      "wide floating_card with shadow_offset > margin stays within screen_w (" .. tostring(cp_wide_fc.widget:getSize().w) .. ")")
+    local cp_wide_pill = runStyle("pill", true)
+    ok(cp_wide_pill.widget:getSize().w <= 1000,
+      "wide pill with shadow_offset > margin stays within screen_w (" .. tostring(cp_wide_pill.widget:getSize().w) .. ")")
+    stub_title_text = "Test Title"
+  end)
 end
 
 print(string.format("\n%d passed, %d failed", PASS, FAIL))

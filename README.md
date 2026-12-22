@@ -8,7 +8,7 @@ This is a *prettified* fork of an existing community patch. It keeps the origina
 
 - A **floating-card visual identity**: rounded corners plus a hard offset drop shadow, so the card reads as a tag sitting above the cover rather than a flat box.
 - **Menu-selectable fonts**: pick the title, stats, highlight and footer fonts from anything KOReader can see, right in the settings (defaults wired for the [ebook-fonts](https://github.com/nicoverbruggen/ebook-fonts) serif collection).
-- **Selectable banner styles**: the floating card, a pill, a full-width banner, an outlined ghost card, and a flat no-border box: pick one under Settings → Banner style, no restart needed.
+- **Selectable banner styles**: the floating card, a pill, a full-width banner, an outlined ghost card, and a flat no-border box: pick one under Gear → Screen → Sleep screen → Banner style, no restart needed.
 
 See [Credits](#credits) for the original authors.
 
@@ -60,7 +60,7 @@ All options live in the two tables at the top of the `.lua` file. Edit, save, re
 
 | Key | Default | Meaning |
 | --- | --- | --- |
-| `style` | `"floating_card"` | Default banner style (see [Banner styles](#banner-styles)). Used until you pick a style in the Sleep Screen settings menu, which then takes precedence. |
+| `style` | `"floating_card"` | Default banner style (see [Banner styles](#banner-styles)). Used until you pick a style in **Gear → Screen → Sleep screen → Banner style → Message style**, which then takes precedence. |
 | `title_text` | `"%T"` | Big title line. Accepts the same tokens as the KOReader sleep message (`%T`, `%A`, `%c`, `%t`, ...). |
 | `title_fontFace` | `"Libron_R-Bold.ttf"` | Font for the title. A bare filename (resolved against every font KOReader can see), or a KOReader alias like `cfont`. Menu pick wins over this. |
 | `title_fontSize` | `30` | |
@@ -81,11 +81,11 @@ All options live in the two tables at the top of the `.lua` file. Edit, save, re
 
 ### Banner styles
 
-Open **Settings → Banner style**, a top-level entry at the bottom of the Settings tab (it shows up in the file browser's settings too, next to the stock "Sleep screen" entry). Inside you get **Message style** (the five looks below, plus a "Default (from the config file)" entry that clears the pick again) and **Fonts** (see [Banner fonts](#banner-fonts)). The choice is saved with KOReader's settings and applies from the next sleep, no restart needed. If you have never picked one there, or cleared the pick, the `style` value in `B_SETT` is used instead.
+Open **Gear → Screen → Sleep screen → Banner style**, placed right after **Sleep screen message** in both the reader and the file browser. Inside you get **Message style** (the five looks below, plus a "Default (from the config file)" entry that clears the pick again) and **Fonts** (see [Banner fonts](#banner-fonts)). The choice is saved with KOReader's settings and applies from the next sleep, no restart needed. If you have never picked one there, or cleared the pick, the `style` value in `B_SETT` is used instead.
 
 ### Banner fonts
 
-Under **Banner style → Fonts** you can pick the font for each of the four text roles (title, stats, highlight and footer) from every font file KOReader can see, listed alphabetically (each entry renders in its own font). The pick is saved with KOReader's settings; choose "Default (from the config file)" to go back to the `B_SETT` values. Resolution is by font *file* name, in any subdirectory of `koreader/fonts/`, so collection-specific layouts (e.g. `relaxed-core-fonts/Libron_R-Bold.ttf`) work as-is.
+Under **Banner style → Fonts** you can pick the font for each of the four text roles (title, stats, highlight and footer) from every font file KOReader can see, listed alphabetically (each entry renders in its own font; if two directories contain the same font filename, the picker shows `parent/filename` to tell them apart). The pick is saved with KOReader's settings; choose "Default (from the config file)" to go back to the `B_SETT` values. Resolution is by font *file* name, in any subdirectory of `koreader/fonts/`, so collection-specific layouts (e.g. `relaxed-core-fonts/Libron_R-Bold.ttf`) work as-is.
 
 | Style | Look |
 | --- | --- |
@@ -131,7 +131,7 @@ You don't have to install anything, though: every font KOReader can see is selec
 
 The patch wraps `UIManager:show`. When the widget being shown is the screensaver, and the current settings match the banner-over-cover case, it walks into the screensaver's message container, rebuilds the message as a framed card (title, stats, and optional highlight widgets), composites a drop shadow behind it with an `OverlapGroup`, and hands the result back to the original `show`. In every other case it calls straight through, so nothing else is affected.
 
-It also hooks the settings menu. KOReader assembles its menus by merging `menu_items` with an order table (MenuSorter), and any item missing from the order is silently dropped, so the patch registers a top-level **Banner style** key and inserts it into the order table *before* the original builder runs, following the same approach as the community ui-font user patch. This needs a reasonably recent KOReader; on older installs the patch keeps working, just with the file-configured `style`.
+It also hooks the settings menu. After `ReaderMenu` or `FileManagerMenu` runs `setUpdateItemTable`, the patch looks up the live `screensaver` ("Sleep screen") node by its stable internal ID via `MenuSorter:findById` and inserts **Banner style** right after **Sleep screen message**, without mutating menu order tables or matching translated labels. This needs a reasonably recent KOReader; on older installs without `MenuSorter:findById` the patch keeps working, just with the file-configured `style`.
 
 ## Credits
 

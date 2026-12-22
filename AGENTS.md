@@ -10,18 +10,40 @@ semantics), tab-indented, and deliberately one drop-in file.
   Passing `content_widget = x` silently yields a nil child and crashes
   `FrameContainer:getSize()` on device. Per-side padding (`padding_left`,
   `padding_right`, ...) IS honored by getSize/paintTo (v2026.07.1).
-- **Menu items are gated by order tables.** KOReader merges `menu_items`
-  with `reader_menu_order` / `filemanager_menu_order` via
-  `MenuSorter:mergeAndSort` inside `setUpdateItemTable`; any key missing
-  from the order is dropped silently. To add an entry: wrap
-  `setUpdateItemTable`, insert the key into `order.setting` and set
-  `self.menu_items[key]` BEFORE the original runs.
+- **Menu injection uses `MenuSorter:findById` post-hook.** KOReader builds
+  `Sleep screen` (`id = "screensaver"`) inside `setUpdateItemTable` and
+  merges `menu_items` into `self.tab_item_table` via `MenuSorter:mergeAndSort`.
+  Post-hook `setUpdateItemTable` on `ReaderMenu` and `FileManagerMenu`, call
+  the original first, then locate the live `"screensaver"` node with
+  `MenuSorter:findById(self.tab_item_table, "screensaver")` and insert
+  `Banner style` into its `sub_item_table` (locale-independent, zero
+  order-table mutation, safe no-op when disabled).
 - **Never monkey-patch plugin modules**: KOReader `dofile`s plugin files,
   so a require'd copy isn't the live instance. Core `require`d modules
-  (uimanager, readermenu, filemanagermenu, ui/font, fontlist) are safe.
-- `Font:getFace(path, size)` accepts full paths; `fontlist.fontlist` is an
-  array of discovered full paths. Resolve user picks by full path, config
-  names by basename lookup against that list, fall back to `cfont`.
+  (uimanager, readermenu, filemanagermenu, ui/menusorter, ui/font, fontlist)
+  are safe.
+- **Never call `DocSettings:flush()` from a read-only screensaver hook.**
+  `DocSettings:flush()` creates `.sdr` directories, rotates `.old` backups,
+  writes and `fsync`s `metadata.*.lua`, and purges alternate candidates.
+  Prefer live `ui_instance.doc_settings` when the active book matches
+  `lastfile`, and gate `BookList.getDocSettings(last_file)` on
+  `BookList.hasBookBeenOpened` (and non-empty `last_file`).
+- **Never index unfiltered `annotations` with a filtered index.** KOReader
+  stores page bookmarks (`drawer = nil`) alongside every highlight drawer
+  style in `annotations`; pass the selected highlight item table directly
+  into `parseFooterText`.
+- **Read `Screen:getWidth()`/`Screen:getHeight()` inside `show()`, never
+  cache at module load.** `Screensaver:show()` rotates landscape orientations
+  to portrait before invoking `UIManager:show`, and windows/tablets can resize
+  between sleeps.
+- **`TextWidget` is strictly single-line and crashes on `nil` `face`.**
+  Strings containing `\n` must use `TextBoxWidget` (not `TextWidget`), and
+  both `TextWidget` and `TextBoxWidget` immediately crash on `self.face.ftsize`
+  if `face` is `nil`.
+- `Font:getFace(path, size)` accepts full paths; `FontList:getFontList()`
+  (falling back to `FontList.fontlist`) returns discovered full paths.
+  Resolve user picks by full path, config names by basename lookup against
+  that list, and always end the fallback chain at `cfont`.
 - KOReader's highlight drawer name is `strikeout`, never `strikethrough`
   (the v2.1.4 fix; `allowed_hl_styles` must key the real drawer names).
 - Device-verified against the v2026.07.2 frontend sources (2026-09-14):
@@ -55,8 +77,8 @@ semantics), tab-indented, and deliberately one drop-in file.
 
 - `lua test/harness.lua`, then also `luajit test/harness.lua`: must be all
   green before any deploy. It stubs KOReader modules and asserts menu
-  registration (order tables), style persistence, show() guards, per-style
-  assembly and font resolution.
+  registration (`MenuSorter:findById`), style persistence, show() guards,
+  per-style assembly, and font resolution.
 - Harness stubs MUST mirror real widget semantics (positional self[1]
   child, per-side padding, size aggregation). A stub that silently
   "fixes" wrong patch behavior will hide device crashes.

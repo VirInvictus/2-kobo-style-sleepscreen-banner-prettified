@@ -1,6 +1,6 @@
 # Spec: Kobo-style Sleepscreen Banner (Prettified)
 
-Status: implemented through **v2.1.6**. Reference device: jailbroken Kindle
+Status: implemented through **v2.2.0**. Reference device: jailbroken Kindle
 PaperWhite 6, KOReader v2026.07.2 (device-source verifications dated
 2026-09-14 are against this tree).
 
@@ -32,11 +32,15 @@ overrides set from the menu and win.
 | `screensaver_banner_footer_font`     | full font path                              | `HL_SETT.hl_footer_fontFace` |
 
 Font resolution per role, candidates tried in turn: persisted menu path,
-config name resolved by basename against `fontlist.fontlist`, then the
-role's stock fallback (title/stats: the `cfont` alias; footer/highlight:
+config name resolved by basename against `FontList:getFontList()`
+(falling back to `FontList.fontlist`), then the role's stock fallback
+(title/stats: the `cfont` alias; footer/highlight:
 `NotoSerif-Regular.ttf` / `NotoSerif-Italic.ttf`). A candidate that fails
 to load falls through to the next; a face that fails everywhere ends at
-the KOReader UI font face.
+the KOReader UI font face (`cfont`). Missing font filenames across all
+seven KOReader extensions (`ttf`, `ttc`, `cff`, `otf`, `otc`, `woff`,
+`woff2`, case-insensitive) resolve to `nil` instead of being passed
+through as aliases.
 
 ## 3. Styles
 
@@ -50,15 +54,20 @@ the KOReader UI font face.
 
 ## 4. Settings menu
 
-- Top-level **Banner style** at the bottom of the Settings tab (reader +
-  file browser), registered by wrapping `setUpdateItemTable` on
-  `ReaderMenu`/`FileManagerMenu` and inserting the key into the order table
-  *before* the original builder runs (MenuSorter drops unlisted items).
+- **Gear → Screen → Sleep screen → Banner style** (reader + file browser),
+  registered by post-hooking `setUpdateItemTable` on `ReaderMenu` /
+  `FileManagerMenu` and locating the live `screensaver` node via
+  `MenuSorter:findById(self.tab_item_table, "screensaver")` (locale-independent,
+  zero order-table mutation, safe no-op if `screensaver` is disabled or absent).
+- Inserted right after **Sleep screen message** (index 3), with a trailing
+  separator when Reader's `Do not show this book cover on sleep screen` toggle
+  follows.
 - Submenu: **Message style** (a "Default (from the config file)" reset
   item + the 5 radio items) + **Fonts** (4 role pickers, listed
-  alphabetically by basename).
+  alphabetically by label; duplicate basenames disambiguated as
+  `parent/filename`).
 - Each font picker lists "Default (from the config file)" plus every path
-  in `fontlist.fontlist`, rendered in its own font.
+  from `FontList:getFontList()`, rendered in its own font.
 - Picks persist to `G_reader_settings` and apply from the next sleep.
 
 ## 5. Highlight behavior
@@ -80,11 +89,19 @@ the KOReader UI font face.
 
 ## 6. Compatibility
 
-- Needs the MenuSorter/order-table settings menu (KOReader ≈2024.07+);
-  older installs degrade to file-configured defaults with no menu entry.
-- Widget contracts relied upon: FrameContainer positional child (`self[1]`),
-  per-side padding honored by getSize/paintTo, `LineWidget` dimen-driven
-  rules, `CustomPositionContainer.horizontal_position` ∈ [0,1].
+- Needs `MenuSorter:findById` (KOReader ≈2024.07+); older installs or
+  configs where `"screensaver"` is disabled degrade cleanly to
+  file-configured defaults with no menu entry.
+- Widget contracts relied upon: `FrameContainer` positional child (`self[1]`),
+  per-side padding honored by `getSize`/`paintTo`, `LineWidget` dimen-driven
+  rules, `CustomPositionContainer.horizontal_position` ∈ [0,1],
+  `TextWidget`/`TextBoxWidget` non-nil `face` requirement (`self.face.ftsize`
+  crashes on `nil`), and `TextWidget` being strictly single-line (multiline
+  strings containing `\n` require `TextBoxWidget`).
+- Layout margins: outer `VerticalGroup` carries symmetric top and bottom
+  `dimen.margin` spans (0 for `full_width`), and horizontal width limits
+  (`absolute_max`, `pill` `max_pad_x`) budget `shadow_offset` when a shadow
+  is enabled so cards never clip past `screen_w`.
 
 ## 7. Testing contract
 
