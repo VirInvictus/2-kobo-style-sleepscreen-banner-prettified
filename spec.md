@@ -1,6 +1,6 @@
 # Spec: Kobo-style Sleepscreen Banner (Prettified)
 
-Status: implemented through **v2.1.5**. Reference device: jailbroken Kindle
+Status: implemented through **v2.1.6**. Reference device: jailbroken Kindle
 PaperWhite 6, KOReader v2026.07.2 (device-source verifications dated
 2026-09-14 are against this tree).
 
@@ -40,13 +40,13 @@ the KOReader UI font face.
 
 ## 3. Styles
 
-| id            | frame | border  | corners       | shadow           | side margins | notes |
-|---------------|-------|---------|---------------|------------------|--------------|-------|
-| `floating_card` | yes | `B_SETT` | `B_SETT.radius` | offset, same radius | yes | classic look, default |
-| `pill`          | yes | `B_SETT` | height/2       | offset, same radius | yes | side padding grows to the cap radius (screen-limited) so text never sits on a curve |
-| `full_width`    | yes | `B_SETT` | 0             | off               | none         | card spans `screen_w` via LeftContainer; `max_width_*` ignored |
-| `outlined`      | yes | 5 px    | `B_SETT.radius` | off             | yes          | ghost card; enforces a contrasting border color when `B_SETT.border_color == B_SETT.background` |
-| `bracketed`     | yes | 0       | 0             | off               | yes          | menu label **"Flat box"**: bare solid backing; id kept from v2.1.0 for settings compatibility |
+| id            | border  | corners       | shadow           | side margins | notes |
+|---------------|---------|---------------|------------------|--------------|-------|
+| `floating_card` | `B_SETT` | `B_SETT.radius` | offset, same radius | yes | classic look, default |
+| `pill`          | `B_SETT` | height/2       | offset, same radius | yes | side padding grows to the cap radius (screen-limited) so text never sits on a curve |
+| `full_width`    | `B_SETT` | 0             | off               | none         | card spans `screen_w` via LeftContainer; `max_width_*` ignored |
+| `outlined`      | 5 px    | `B_SETT.radius` | off             | yes          | ghost card; enforces a contrasting border color when `B_SETT.border_color == B_SETT.background` |
+| `bracketed`     | 0       | 0             | off               | yes          | menu label **"Flat box"**: bare solid backing; id kept from v2.1.0 for settings compatibility |
 
 ## 4. Settings menu
 

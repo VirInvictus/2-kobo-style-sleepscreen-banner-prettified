@@ -245,8 +245,6 @@ local stubs = {
   ["ui/widget/linewidget"] = LineWidget,
   ["ui/widget/overlapgroup"] = OverlapGroup,
   ["ui/widget/widget"] = PlainWidget,
-  ["ui/widget/container/inputcontainer"] = mkclass("inputcontainer"),
-  ["ui/widget/container/widgetcontainer"] = mkclass("widgetcontainer"),
   ["apps/reader/readerui"] = { instance = nil },
   ["apps/filemanager/filemanager"] = { instance = nil },
   ["apps/reader/modules/readermenu"] = ReaderMenuStub,
@@ -280,6 +278,8 @@ local mi2 = { menu_items = {} }
 FileManagerMenuStub.setUpdateItemTable(mi2)
 ok(mi2.menu_items.banner_style ~= nil, "FM build also registers banner_style")
 ok(fm_order.setting[#fm_order.setting] == "banner_style", "FM order patched too")
+ok(readermenu_calls == 2, "readermenu wrapper delegates to original setUpdateItemTable")
+ok(fm_calls == 1, "filemanagermenu wrapper delegates to original setUpdateItemTable")
 
 local bs = mi.menu_items.banner_style
 ok(bs.text == "Banner style", "entry text")
@@ -880,6 +880,18 @@ do
   local card_clmp_w = getCardLayer(cp_clmp)[2]:getSize().w
   ok(card_clmp_w <= 1000, "huge single word clamps card width within screen_w (" .. tostring(card_clmp_w) .. ")")
   stub_title_text = "Test Title"
+end
+
+print("== T17: structural cleanup invariants (#18/#19) ==")
+do
+  local f = assert(io.open(here .. "/../2-kobo-style-sleepscreen-banner.lua", "r"))
+  local src = f:read("*a")
+  f:close()
+  local code_body = src:sub(src:find("local B_SETT", 1, true) or 1)
+  ok(code_body:find("\nlocal Sidecar\n", 1, true) == nil, "no module-level Sidecar upvalue")
+  ok(code_body:find("\nlocal ui_instance", 1, true) == nil, "no module-level ui_instance upvalue")
+  ok(code_body:find("cap_padding", 1, true) == nil, "dead cap_padding flag removed")
+  ok(code_body:find("style%.frame") == nil and code_body:find("frame = true", 1, true) == nil, "dead style.frame flag removed")
 end
 
 print(string.format("\n%d passed, %d failed", PASS, FAIL))

@@ -2,6 +2,15 @@
 --redesigns the inbuilt 'banner' type sleep screen message to
 --make it look like the kobo lockscreen tag.
 
+--[ v2.1.6 ]
+--refactor: decompose UIManager:show into focused file-local helpers with
+--explicit parameters, centralize card color resolution, and remove
+--module-level Sidecar and ui_instance upvalues (#19)
+--cleanup: remove dead v2.1.0 style.frame and cap_padding flags, simplify
+--style.shadow capability checks, and drop unused harness stubs (#18)
+--docs: prune stale project.done and RESEARCH_STYLES.md and collapse the
+--roadmap audit block (#15)
+
 --[ v2.1.5 ]
 --fix: remove Sidecar:flush() from UIManager:show (read-only on sleep),
 --prefer live ui_instance.doc_settings when the active book is open,
@@ -136,10 +145,6 @@ local VerticalGroup = require("ui/widget/verticalgroup")
 local VerticalSpan = require("ui/widget/verticalspan")
 
 local cached_random_highlight_index  = 1
-local Sidecar
-local ui_instance	--the live ReaderUI/FileManager instance, kept in a
-					--patch local: writing it on the UIManager singleton
-					--left it parked there after wake
 --seed the RNG once: unseeded, LuaJIT repeats the same "random"
 --highlight sequence after every reboot
 math.randomseed(os.time())
@@ -158,24 +163,20 @@ local _ = _ or function(str) return str end
 
 local STYLE_DEFS = {
 	floating_card = {		-- the classic prettified look
-			frame = true,
-			shadow = B_SETT.shadow_enabled,
+			shadow = true,
 			padding = B_SETT.padding or 15,
 			margin = B_SETT.margin or 10,
 			border_size = B_SETT.border_size or 1,
 			radius = B_SETT.corner_radius or 0,
 	},
 	pill = {				-- fully rounded lozenge
-			frame = true,
-			shadow = B_SETT.shadow_enabled,
+			shadow = true,
 			padding = B_SETT.padding or 15,
 			margin = B_SETT.margin or 10,
 			border_size = B_SETT.border_size or 1,
 			radius_from_height = true,	-- radius = card height / 2
-			cap_padding = true,		-- widen side padding to the cap radius
 	},
 	full_width = {			-- classic edge-to-edge banner
-			frame = true,
 			span_screen = true,			-- stretch the card across screen_w
 			shadow = false,
 			padding = B_SETT.padding or 15,
@@ -184,7 +185,6 @@ local STYLE_DEFS = {
 			radius = 0,
 	},
 	outlined = {			-- ghost card, no shadow
-			frame = true,
 			shadow = false,
 			padding = B_SETT.padding or 15,
 			margin = B_SETT.margin or 10,
@@ -193,7 +193,6 @@ local STYLE_DEFS = {
 			radius = B_SETT.corner_radius or 0,
 	},
 	bracketed = {			-- flat box: bare background, zero chrome
-			frame = true,
 			shadow = false,
 			padding = B_SETT.padding or 15,
 			margin = B_SETT.margin or 10,
@@ -456,31 +455,48 @@ end
 hookBannerMenu("apps/reader/modules/readermenu", "ui/elements/reader_menu_order")
 hookBannerMenu("apps/filemanager/filemanagermenu", "ui/elements/filemanager_menu_order")
 
+local function resolveCardColors(style)
+	local is_dark = B_SETT.background == 1
+	local bg = is_dark and Bb.COLOR_BLACK or Bb.COLOR_WHITE
+	local fg = is_dark and Bb.COLOR_WHITE or Bb.COLOR_BLACK
+	local footer = is_dark and Bb.COLOR_GRAY_9 or Bb.COLOR_GRAY_4
+	local border = B_SETT.border_color == 1 and Bb.COLOR_BLACK or Bb.COLOR_WHITE
+	if style and style.contrast_border and border == bg then
+		border = is_dark and Bb.COLOR_WHITE or Bb.COLOR_BLACK
+	end
+	return {
+		bg = bg,
+		fg = fg,
+		footer = footer,
+		border = border,
+	}
+end
+
 local function buildTextField(
-								text, 
-								font_face, 
-								max_height, 
-								max_wid, 
-								ignoreLineBreaks, 
-								isHighlight, 
+								text,
+								font_face,
+								max_height,
+								max_wid,
+								ignoreLineBreaks,
+								isHighlight,
+								colors,
 								text_color
 							)
 	local wgt_grp = VerticalGroup:new{align = "left"}
+	local fg = text_color or colors.fg
+	local bg = colors.bg
 	text = text:gsub("\\n", "\n")
 	local segments = ignoreLineBreaks and {text} or util.splitToArray(text, "\n")
-	for idx, item in ipairs(segments) do 
+	for _, item in ipairs(segments) do
 		local wgt = TextWidget:new{
 						padding = 0,
 						text = item,
 						face = font_face,
 						alignment = "left",
-						fgcolor = text_color and text_color or 
-									B_SETT.background == 1 and Bb.COLOR_WHITE or 
-									Bb.COLOR_BLACK,
-						bgcolor = B_SETT.background == 0 and Bb.COLOR_WHITE or 
-									Bb.COLOR_BLACK,
+						fgcolor = fg,
+						bgcolor = bg,
 		}
-		if wgt:getSize().w > max_wid or item:find("\n", 1, true) then 
+		if wgt:getSize().w > max_wid or item:find("\n", 1, true) then
 			wgt:free()
 			wgt = TextBoxWidget:new{
 						text = item,
@@ -491,13 +507,10 @@ local function buildTextField(
 						height_adjust = true,
 						height_overflow_show_ellipsis = true,
 						justified = isHighlight and HL_SETT.justify,
-						fgcolor = text_color and text_color or 
-									B_SETT.background == 1 and Bb.COLOR_WHITE or 
-									Bb.COLOR_BLACK,
-						bgcolor = B_SETT.background == 0 and Bb.COLOR_WHITE or 
-									Bb.COLOR_BLACK,
-			}			
-		end		
+						fgcolor = fg,
+						bgcolor = bg,
+			}
+		end
 		table.insert(wgt_grp, wgt)
 	end
 	return wgt_grp
@@ -543,49 +556,45 @@ local function isValidCalendarDate(yr_num, mth_num, dy_num)
 	return dy_num <= max_day
 end
 
-local function parseFooterText(text, hl_item)
-	if not text or not hl_item or text == "" then 
+local function parseFooterText(text, hl_item, sidecar)
+	if not text or not hl_item or text == "" then
 		return text
 	end
-	
-	local hl_time, hl_date, hl_chapter = "", "", ""
-	local hl_pageno, bk_author, bk_title = 0, "", ""
-	
+
 	local hl_array = type(hl_item) == "table" and hl_item or {}
-	hl_chapter = hl_array.chapter or "N/A"
-	hl_pageno = Sidecar and Sidecar:isTrue("pagemap_use_page_labels") and hl_array.pageref or
+	local hl_chapter = hl_array.chapter or "N/A"
+	local hl_pageno = sidecar and sidecar:isTrue("pagemap_use_page_labels") and hl_array.pageref or
 				hl_array.pageno or "N/A"
-				
-	local doc_props = Sidecar and Sidecar:readSetting("doc_props") or {}
-	bk_author = doc_props.authors or "N/A"
-	bk_title = doc_props.title or "N/A"
-	
+
+	local doc_props = sidecar and sidecar:readSetting("doc_props") or {}
+	local bk_author = doc_props.authors or "N/A"
+	local bk_title = doc_props.title or "N/A"
+
 	--date and time
-	local yr, mth, dy
-	local date_and_time = hl_array.datetime and 
+	local date_and_time = hl_array.datetime and
 							util.splitToArray(hl_array.datetime, "%s+", false) or {}
-	
-	hl_date = date_and_time and date_and_time[1] or ""
-	yr, mth, dy = hl_date:match("^(%d+)-(%d+)-(%d+)$")
+
+	local hl_date = date_and_time and date_and_time[1] or ""
+	local yr, mth, dy = hl_date:match("^(%d+)-(%d+)-(%d+)$")
 	local yr_num, mth_num, dy_num = tonumber(yr), tonumber(mth), tonumber(dy)
 	local month_abbr = isValidCalendarDate(yr_num, mth_num, dy_num) and MONTH_ABBRS[mth_num] or nil
 	local short_month = month_abbr and datetime.shortMonthTranslation[month_abbr] or nil
 	hl_date = (month_abbr and short_month and short_month ~= "") and
 				string.format("%s %s '%02d", dy, short_month, yr_num % 100) or "N/A"
-	
-	local timesplit = date_and_time and date_and_time[2] and 
+
+	local timesplit = date_and_time and date_and_time[2] and
 					  util.splitToArray(date_and_time[2], ":") or {}
-	hl_time = timesplit and timesplit[1] and timesplit[2] and 
+	local hl_time = timesplit and timesplit[1] and timesplit[2] and
 			  timesplit[1]..":"..timesplit[2] or "N/A"
-	
+
 	local sub_table = {
 		["%%HM"] = hl_time,
 		["%%DT"] = hl_date,
 		["%%PG"] = hl_pageno,
 		["%%C"] = hl_chapter,
 		["%%A"] = bk_author,
-		["%%T"] = bk_title
-	}	
+		["%%T"] = bk_title,
+	}
 	for pattern, replacement in pairs(sub_table) do
 		if replacement then
 			--function replacement: values go in literally, a '%' in the
@@ -593,7 +602,7 @@ local function parseFooterText(text, hl_item)
 			text = string.gsub(text, pattern, function() return replacement end)
 		end
 	end
-	return text	
+	return text
 end
 
 local function measureTextWidth(text, font_face)
@@ -625,330 +634,202 @@ local function getMaxWordWidth(text, font_face)
 	return max_w
 end
 
-local og_uiMan_show = UIManager.show
-
-function UIManager:show(widget, ...)
-	-- if widget isn't 'screensaver' or if the wallpaper type isn't one of
-	-- cover / document_cover (KOReader's "custom image or cover") /
-	-- random_image, or if the sleep screen message container isn't
-	-- 'banner', we do not intercept.
-
-	if not widget or widget.name ~= "ScreenSaver" then 
-		return og_uiMan_show(self, widget, ...)
+local function shouldInterceptScreensaver(widget)
+	-- only intercept the ScreenSaver widget when banner-over-cover
+	-- (cover / document_cover / random_image) is active and the stock
+	-- TextBoxWidget layout is present.
+	if not widget or widget.name ~= "ScreenSaver" then
+		return false
 	end
-	
 	local screensaver_type = G_reader_settings:readSetting("screensaver_type")
 	local message_container_enabled = G_reader_settings:isTrue("screensaver_show_message")
 	local message_container_type = G_reader_settings:readSetting("screensaver_message_container")
-	
-	if not message_container_enabled or 
-			message_container_type ~= "banner" then 
-		return og_uiMan_show(self, widget, ...)
+	if not message_container_enabled or message_container_type ~= "banner" then
+		return false
 	end
-	if screensaver_type ~= "cover" and 
-			screensaver_type ~= "random_image" and 
-			screensaver_type ~= "document_cover" then			
-		return og_uiMan_show(self, widget, ...)
-	end		
-	
-	local txtBoxWgtFound = widget and 
-								widget[1] and  --screensaver wgt
-								widget[1][1] and  -- overlap group
-								widget[1][1][2] and --custom pos. container
-								widget[1][1][2].widget and --textbox widget
-								widget[1][1][2].widget.text
-	if not txtBoxWgtFound then 
-		return og_uiMan_show(self, widget, ...)
+	if screensaver_type ~= "cover"
+	   and screensaver_type ~= "random_image"
+	   and screensaver_type ~= "document_cover" then
+		return false
 	end
-	--=================================
-	
-	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
-	local last_file = G_reader_settings:readSetting("lastfile")
-	ui_instance = require("apps/reader/readerui").instance or
-				require("apps/filemanager/filemanager").instance
-	--sleeping from the file manager, or before any book was opened, has
-	--no valid lastfile (nil or ""), and DocSettings:open(nil) crashes on
-	--device. prefer live ui_instance.doc_settings when the active book is
-	--open, and never flush sidecars from a read-only screensaver hook.
-	Sidecar = nil
-	if type(last_file) == "string" and last_file ~= "" then
-		if ui_instance and ui_instance.document
-		   and ui_instance.document.file == last_file
-		   and ui_instance.doc_settings then
-			Sidecar = ui_instance.doc_settings
-		elseif not BookList.hasBookBeenOpened or BookList.hasBookBeenOpened(last_file) then
-			Sidecar = BookList.getDocSettings(last_file)
-		end
-	end
-	
-	--dimen roundup. the active banner style resolves the card chrome
-	--(padding, margin, border, radius) before anything is laid out.
-	local style = STYLE_DEFS[getBannerStyle()]
-	
-	local dimen_ = {
-			padding = style.frame and Screen:scaleBySize(style.padding) or 0,
-			margin = Screen:scaleBySize(style.margin),
-			border_size = style.frame and Screen:scaleBySize(style.border_size) or 0,
-			line_width = Screen:scaleBySize(1),
-			line_clearance = Size.padding.large,
-			hl_wgt_clearance = Screen:scaleBySize(15),
-			footer_clearance = Screen:scaleBySize(5),
-			corner_radius = style.radius and
-							Screen:scaleBySize(style.radius) or 0,
-			shadow_offset = B_SETT.shadow_offset and
-							Screen:scaleBySize(B_SETT.shadow_offset) or
-							Screen:scaleBySize(6),
-	}
-	
-	--card chrome (padding + margin + border, on each side), used to
-	--keep the card within the configured max width and height
-	local chrome = dimen_.padding + dimen_.margin + dimen_.border_size
-	local overflow_h = chrome * 2 +
-							dimen_.hl_wgt_clearance
-	local overflow_w = chrome * 2
-	local overflow_w_hl = HL_SETT.show_accent_line and
-							(overflow_w + dimen_.line_clearance + dimen_.line_width) or
-							overflow_w
-	
-	--font roundup. menu picks win, then B_SETT names (resolved against
-	--every font KOReader can see), then the stock fallbacks.
-	local font_ = {
-			title_font = getFontFace("screensaver_banner_title_font",
-							B_SETT.title_fontFace, B_SETT.title_fontSize, "cfont", 30),
-			stats_font = getFontFace("screensaver_banner_stats_font",
-							B_SETT.stats_fontFace, B_SETT.stats_fontSize, "cfont", 17),
-			footer_font = getFontFace("screensaver_banner_footer_font",
-							HL_SETT.hl_footer_fontFace, HL_SETT.hl_footer_fontSize, "NotoSerif-Regular.ttf", 15),
-			highlight_font = getFontFace("screensaver_banner_highlight_font",
-							HL_SETT.highlight_fontFace, HL_SETT.highlight_fontSize, "NotoSerif-Italic.ttf", 16),
-	}
-	
-	--intercept the custom position container and child.
-	
-	local cus_pos_container, orig_sleep_widget, content_widget
-	
-	cus_pos_container = widget[1][1][2]
-	orig_sleep_widget = widget[1][1][2].widget
-	local orig_sleep_text = orig_sleep_widget.text
-	orig_sleep_widget:free()
-	
-	local highlightCount, highlightEnabled, highlights_list
-	
-	if HL_SETT.showRandomHighlight then
-		local all_annotations = Sidecar and Sidecar:readSetting("annotations") or {}
-		highlights_list = {}
+	local txtBoxWgtFound = widget[1]
+		and widget[1][1]
+		and widget[1][1][2]
+		and widget[1][1][2].widget
+		and widget[1][1][2].widget.text
+	return txtBoxWgtFound ~= nil
+end
 
-		local allowed = HL_SETT.allowed_hl_styles
+local function resolveSidecar(last_file, ui_instance)
+	-- sleeping from the file manager, or before any book was opened, has
+	-- no valid lastfile (nil or ""), and DocSettings:open(nil) crashes on
+	-- device. prefer live ui_instance.doc_settings when the active book is
+	-- open, and never flush sidecars from a read-only screensaver hook.
+	if type(last_file) ~= "string" or last_file == "" then
+		return nil
+	end
+	if ui_instance and ui_instance.document
+	   and ui_instance.document.file == last_file
+	   and ui_instance.doc_settings then
+		return ui_instance.doc_settings
+	end
+	if not BookList.hasBookBeenOpened or BookList.hasBookBeenOpened(last_file) then
+		return BookList.getDocSettings(last_file)
+	end
+	return nil
+end
 
-		for _, item in ipairs(all_annotations) do
-			if item.text
-			   and item.drawer
-			   and allowed[item.drawer] then
-				local trimmed = util.trim(item.text)
-				if trimmed ~= "" then
-					table.insert(highlights_list, item)
-				end
+local function resolveDimensions(style)
+	return {
+		padding = Screen:scaleBySize(style.padding),
+		margin = Screen:scaleBySize(style.margin),
+		border_size = Screen:scaleBySize(style.border_size),
+		line_width = Screen:scaleBySize(1),
+		line_clearance = Size.padding.large,
+		hl_wgt_clearance = Screen:scaleBySize(15),
+		footer_clearance = Screen:scaleBySize(5),
+		corner_radius = style.radius and Screen:scaleBySize(style.radius) or 0,
+		shadow_offset = B_SETT.shadow_offset
+			and Screen:scaleBySize(B_SETT.shadow_offset)
+			or Screen:scaleBySize(6),
+	}
+end
+
+local function resolveFonts()
+	return {
+		title_font = getFontFace("screensaver_banner_title_font",
+						B_SETT.title_fontFace, B_SETT.title_fontSize, "cfont", 30),
+		stats_font = getFontFace("screensaver_banner_stats_font",
+						B_SETT.stats_fontFace, B_SETT.stats_fontSize, "cfont", 17),
+		footer_font = getFontFace("screensaver_banner_footer_font",
+						HL_SETT.hl_footer_fontFace, HL_SETT.hl_footer_fontSize, "NotoSerif-Regular.ttf", 15),
+		highlight_font = getFontFace("screensaver_banner_highlight_font",
+						HL_SETT.highlight_fontFace, HL_SETT.highlight_fontSize, "NotoSerif-Italic.ttf", 16),
+	}
+end
+
+local function selectHighlight(sidecar)
+	if not HL_SETT.showRandomHighlight then
+		return nil, nil
+	end
+	local all_annotations = sidecar and sidecar:readSetting("annotations") or {}
+	local highlights_list = {}
+	local allowed = HL_SETT.allowed_hl_styles
+	for _, item in ipairs(all_annotations) do
+		if item.text and item.drawer and allowed[item.drawer] then
+			local trimmed = util.trim(item.text)
+			if trimmed ~= "" then
+				table.insert(highlights_list, item)
 			end
 		end
-
-		highlightCount = #highlights_list
-		highlightEnabled = highlightCount > 0
 	end
-	
-	local hl_footer_enabled = highlightEnabled and 
-								HL_SETT.showHighlightFooter and 
-								HL_SETT.hl_footer_text and 
-								util.trim(HL_SETT.hl_footer_text) ~= ""
-	
-	-- Pre-calculate texts to expand max_wid if a word is too long
-	local title_text
-	
-	if ui_instance and ui_instance.document and ui_instance.toc and ui_instance.bookinfo then
-		title_text = ui_instance.bookinfo:expandString(B_SETT.title_text, last_file) or "N/A"
-	else
-		title_text = BookInfo:expandString(B_SETT.title_text, last_file) or "N/A"
-	end
-	
-	local random_highlight, random_highlight_index, footer_text_parsed
-	if highlightEnabled then 
-		if highlightCount == 1 then
-			random_highlight = highlights_list and highlights_list[1] and highlights_list[1].text or ""
-			random_highlight_index = 1
-		else
-			random_highlight_index = math.random(highlightCount)
-			while random_highlight_index == cached_random_highlight_index do 
-				random_highlight_index = math.random(highlightCount)
-			end
-			cached_random_highlight_index = random_highlight_index
-			random_highlight = highlights_list[random_highlight_index] and highlights_list[random_highlight_index].text or ""
-		end
-		
-		random_highlight = util.trim(random_highlight)
-		random_highlight = HL_SETT.add_quotations and addQuotesIfReq(random_highlight) or random_highlight
-		
-		if hl_footer_enabled then
-			footer_text_parsed = parseFooterText(HL_SETT.hl_footer_text, highlights_list[random_highlight_index])
-		end
+	local highlight_count = #highlights_list
+	if highlight_count == 0 then
+		return nil, nil
 	end
 
-	local max_wid
-	if style.span_screen then
-		--full-width style: the card stretches across the screen anyway,
-		--so let the text use all the room the chrome leaves over
-		max_wid = highlightEnabled and
-					(screen_w - overflow_w_hl) or
-					(screen_w - overflow_w)
-	elseif not highlightEnabled then
-		max_wid = B_SETT.max_width_hl_off and
-					B_SETT.max_width_hl_off >= 20 and 
-					B_SETT.max_width_hl_off <= 100 and
-					(B_SETT.max_width_hl_off/100 * screen_w) or 
-					screen_w * 0.4
-		max_wid = max_wid - overflow_w
+	local chosen_index
+	if highlight_count == 1 then
+		chosen_index = 1
 	else
-		max_wid = B_SETT.max_width_hl_on and
-					B_SETT.max_width_hl_on >= 20 and 
-					B_SETT.max_width_hl_on <= 100 and 
-					(B_SETT.max_width_hl_on/100 * screen_w) or 
-					screen_w * 0.6
-		max_wid = max_wid - overflow_w_hl
-	end
-	
-	-- Expand max_wid if any word is longer than the configured width
-	max_wid = math.max(max_wid, getMaxWordWidth(title_text, font_.title_font))
-	max_wid = math.max(max_wid, getMaxWordWidth(orig_sleep_text, font_.stats_font))
-	if highlightEnabled then
-		max_wid = math.max(max_wid, getMaxWordWidth(random_highlight, font_.highlight_font))
-		if hl_footer_enabled and footer_text_parsed then
-			max_wid = math.max(max_wid, getMaxWordWidth(footer_text_parsed, font_.footer_font) + measureTextWidth("— ", font_.footer_font))
+		chosen_index = math.random(highlight_count)
+		while chosen_index == cached_random_highlight_index do
+			chosen_index = math.random(highlight_count)
 		end
+		cached_random_highlight_index = chosen_index
 	end
-	
-	-- Ensure max_wid doesn't exceed screen width (minus overflow padding)
-	local absolute_max = highlightEnabled and (screen_w - overflow_w_hl) or (screen_w - overflow_w)
-	max_wid = math.min(max_wid, absolute_max)
-	
-	local max_height = B_SETT.max_height >= 20 and
-						B_SETT.max_height <= 100 and
-						(B_SETT.max_height/100 * screen_h) or 
-						screen_h * 0.5
-	max_height = max_height - overflow_h							
-	
-	--TITLE WIDGET
-	local title_widget = buildTextField(
-							title_text, 
-							font_.title_font, 
-							max_height, 
-							max_wid, 
-							true
-	)
-	local title_dimen = title_widget:getSize()					
-	
-	--STATS WIDGET
-	local stats_widget = buildTextField(
-							orig_sleep_text, 
-							font_.stats_font, 
-							max_height - title_dimen.h, 
-							max_wid
-	)
-	local stats_dimen = stats_widget:getSize()
-	
-	--HIGHLIGHTS WIDGET
-	local highlight_widget
-	
-	--phase 2: if the parser came up empty (book has no highlights, or
-	--an empty string slipped through), skip the highlight section
-	--entirely instead of rendering an empty accent line with a blank
-	--space next to it.
-	if highlightEnabled and random_highlight and random_highlight ~= "" then 
-		local hl_footer_widget
-		local footer_color = B_SETT.background == 0 and 
-								Bb.COLOR_GRAY_4 or 
-								Bb.COLOR_GRAY_9
-		
-		if hl_footer_enabled then
-			local hyphen_wid = buildTextField(
-									"— ", 
-									font_.footer_font,
-									max_height, 
-									max_wid, 
-									true, 
-									false, 
-									footer_color
-			)						
-			hl_footer_widget = buildTextField(
-									footer_text_parsed, 
-									font_.footer_font, 
-									max_height - title_dimen.h - stats_dimen.h, 
-									max_wid - hyphen_wid:getSize().w, 
-									false, 
-									false, 
-									footer_color
-			)						
-			hl_footer_widget = HorizontalGroup:new{
-									align = "top",
-									hyphen_wid,
-									hl_footer_widget
-			}
-			hl_footer_widget = VerticalGroup:new{
-								VerticalSpan:new{width = dimen_.footer_clearance},
-								hl_footer_widget,
-			}
-		end
-		
-		local hl_wgt_max_h = hl_footer_enabled and hl_footer_widget and 
-						(max_height - title_dimen.h - stats_dimen.h - hl_footer_widget:getSize().h) or 
-						(max_height - title_dimen.h - stats_dimen.h)
-		highlight_widget = buildTextField(
-								random_highlight, 
-								font_.highlight_font, 
-								hl_wgt_max_h, 
+	local chosen_item = highlights_list[chosen_index]
+	local quote_text = util.trim(chosen_item and chosen_item.text or "")
+	if quote_text == "" then
+		return nil, nil
+	end
+	if HL_SETT.add_quotations then
+		quote_text = addQuotesIfReq(quote_text)
+	end
+
+	local footer_text
+	local footer_enabled = HL_SETT.showHighlightFooter
+		and HL_SETT.hl_footer_text
+		and util.trim(HL_SETT.hl_footer_text) ~= ""
+	if footer_enabled then
+		footer_text = parseFooterText(HL_SETT.hl_footer_text, chosen_item, sidecar)
+	end
+	return quote_text, footer_text
+end
+
+local function buildHighlightWidget(quote_text, footer_text, fonts, dimen, max_wid, avail_h, colors)
+	local hl_footer_widget
+	if footer_text then
+		local hyphen_wid = buildTextField(
+								"— ",
+								fonts.footer_font,
+								avail_h,
 								max_wid,
-								true, 
-								true
-		)								
-		local accent_height = highlight_widget:getSize().h
-		
-		if HL_SETT.show_accent_line then 			
-			local highlight_accent = LineWidget:new{  
-									background = footer_color,   
-									dimen =  Geom:new{  
-										w = dimen_.line_width,   
-										h = accent_height, 
-									},  
-			}
-			highlight_widget = HorizontalGroup:new{
-				align = "top",
-				highlight_accent,
-				HorizontalSpan:new{width = dimen_.line_clearance},
-				highlight_widget,
-			}
-		end
-			
-		if hl_footer_enabled and hl_footer_widget then
-			highlight_widget = VerticalGroup:new{
-					align = "left",
-					highlight_widget,
-					hl_footer_widget,
-			}
-		end
+								true,
+								false,
+								colors,
+								colors.footer
+		)
+		hl_footer_widget = buildTextField(
+								footer_text,
+								fonts.footer_font,
+								avail_h,
+								max_wid - hyphen_wid:getSize().w,
+								false,
+								false,
+								colors,
+								colors.footer
+		)
+		hl_footer_widget = HorizontalGroup:new{
+								align = "top",
+								hyphen_wid,
+								hl_footer_widget,
+		}
+		hl_footer_widget = VerticalGroup:new{
+								VerticalSpan:new{width = dimen.footer_clearance},
+								hl_footer_widget,
+		}
 	end
 
-	content_widget = VerticalGroup:new{
-		align = "left",
-		title_widget,
-		stats_widget,			
-	}
-	
-	if highlightEnabled and highlight_widget then
-		table.insert(content_widget, VerticalSpan:new{width = dimen_.hl_wgt_clearance})
-		table.insert(content_widget, highlight_widget)
+	local hl_wgt_max_h = hl_footer_widget and (avail_h - hl_footer_widget:getSize().h) or avail_h
+	local highlight_widget = buildTextField(
+								quote_text,
+								fonts.highlight_font,
+								hl_wgt_max_h,
+								max_wid,
+								true,
+								true,
+								colors
+	)
+	local accent_height = highlight_widget:getSize().h
+
+	if HL_SETT.show_accent_line then
+		local highlight_accent = LineWidget:new{
+								background = colors.footer,
+								dimen = Geom:new{
+									w = dimen.line_width,
+									h = accent_height,
+								},
+		}
+		highlight_widget = HorizontalGroup:new{
+			align = "top",
+			highlight_accent,
+			HorizontalSpan:new{width = dimen.line_clearance},
+			highlight_widget,
+		}
 	end
-	
-	-- the card itself: every style draws a FrameContainer (border,
-	-- corners and shadow vary by style). margin stays out in the
-	-- leading spans below so the drop shadow has room to peek past
-	-- the card's bottom-right edge.
+
+	if hl_footer_widget then
+		highlight_widget = VerticalGroup:new{
+				align = "left",
+				highlight_widget,
+				hl_footer_widget,
+		}
+	end
+	return highlight_widget
+end
+
+local function wrapInStyledCard(content_widget, style, dimen, screen_w, colors)
 	local card_inner = content_widget
 	if style.span_screen then
 		-- stretch the content group to the full screen width so the
@@ -956,27 +837,19 @@ function UIManager:show(widget, ...)
 		local content_size = content_widget:getSize()
 		card_inner = LeftContainer:new{
 				dimen = Geom:new{
-					w = screen_w - 2 * (dimen_.padding + dimen_.border_size),
+					w = screen_w - 2 * (dimen.padding + dimen.border_size),
 					h = content_size.h,
 				},
 				content_widget,
 		}
 	end
-	local card_bg = B_SETT.background == 0 and Bb.COLOR_WHITE or
-					Bb.COLOR_BLACK
-	local card_border_color = B_SETT.border_color == 0 and Bb.COLOR_WHITE or
-							  Bb.COLOR_BLACK
-	if style.contrast_border and card_border_color == card_bg then
-		card_border_color = B_SETT.background == 0 and Bb.COLOR_BLACK or
-							Bb.COLOR_WHITE
-	end
 	local card = FrameContainer:new{
-		background = card_bg,
-		color = card_border_color,
-		radius = dimen_.corner_radius,
+		background = colors.bg,
+		color = colors.border,
+		radius = dimen.corner_radius,
 		margin = 0,
-		bordersize = dimen_.border_size,
-		padding = dimen_.padding,
+		bordersize = dimen.border_size,
+		padding = dimen.padding,
 		card_inner,	--positional child: FrameContainer reads self[1]
 	}
 	if style.radius_from_height then
@@ -987,8 +860,8 @@ function UIManager:show(widget, ...)
 		local half_h = math.floor(card:getSize().h / 2)
 		local content_w = card[1]:getSize().w
 		local max_pad_x = math.floor(
-			(screen_w - 2 * dimen_.margin - content_w - 2 * dimen_.border_size) / 2)
-		local pad_x = math.max(dimen_.padding, math.min(half_h, max_pad_x))
+			(screen_w - 2 * dimen.margin - content_w - 2 * dimen.border_size) / 2)
+		local pad_x = math.max(dimen.padding, math.min(half_h, max_pad_x))
 		card.padding_left = pad_x
 		card.padding_right = pad_x
 		card.radius = half_h
@@ -996,9 +869,9 @@ function UIManager:show(widget, ...)
 	-- composite a hard offset drop shadow behind the card so it reads
 	-- as a card floating above the cover.
 	local card_layer = card
-	if style.frame and style.shadow and B_SETT.shadow_enabled then
+	if style.shadow and B_SETT.shadow_enabled then
 		local csize = card:getSize()
-		local off = dimen_.shadow_offset
+		local off = dimen.shadow_offset
 		local shadow_gray = Bb["COLOR_GRAY_" .. B_SETT.shadow_gray_level] or
 							Bb.COLOR_GRAY_4
 		local shadow_box = FrameContainer:new{
@@ -1027,18 +900,124 @@ function UIManager:show(widget, ...)
 
 	-- restore the outer gap the card's margin used to provide, as leading
 	-- spans, so the card + shadow isn't flush against the screen edge.
-	content_widget = HorizontalGroup:new{
-		HorizontalSpan:new{ width = dimen_.margin },
+	return HorizontalGroup:new{
+		HorizontalSpan:new{ width = dimen.margin },
 		VerticalGroup:new{
 			align = "left",
-			VerticalSpan:new{ width = dimen_.margin },
+			VerticalSpan:new{ width = dimen.margin },
 			card_layer,
 		},
 	}
+end
+
+local og_uiMan_show = UIManager.show
+
+function UIManager:show(widget, ...)
+	if not shouldInterceptScreensaver(widget) then
+		return og_uiMan_show(self, widget, ...)
+	end
+
+	local screen_w, screen_h = Screen:getWidth(), Screen:getHeight()
+	local last_file = G_reader_settings:readSetting("lastfile")
+	local ui_instance = require("apps/reader/readerui").instance or
+				require("apps/filemanager/filemanager").instance
+	local sidecar = resolveSidecar(last_file, ui_instance)
+
+	local style = STYLE_DEFS[getBannerStyle()]
+	local colors = resolveCardColors(style)
+	local dimen_ = resolveDimensions(style)
+	local font_ = resolveFonts()
+
+	--card chrome (padding + margin + border, on each side), used to
+	--keep the card within the configured max width and height
+	local chrome = dimen_.padding + dimen_.margin + dimen_.border_size
+	local overflow_h = chrome * 2 + dimen_.hl_wgt_clearance
+	local overflow_w = chrome * 2
+	local overflow_w_hl = HL_SETT.show_accent_line and
+							(overflow_w + dimen_.line_clearance + dimen_.line_width) or
+							overflow_w
+
+	--intercept the custom position container and child.
+	local cus_pos_container = widget[1][1][2]
+	local orig_sleep_widget = cus_pos_container.widget
+	local orig_sleep_text = orig_sleep_widget.text
+	orig_sleep_widget:free()
+
+	local title_text
+	if ui_instance and ui_instance.document and ui_instance.toc and ui_instance.bookinfo then
+		title_text = ui_instance.bookinfo:expandString(B_SETT.title_text, last_file) or "N/A"
+	else
+		title_text = BookInfo:expandString(B_SETT.title_text, last_file) or "N/A"
+	end
+
+	local random_highlight, footer_text_parsed = selectHighlight(sidecar)
+	local highlightEnabled = random_highlight ~= nil
+
+	local max_wid
+	if style.span_screen then
+		--full-width style: the card stretches across the screen anyway,
+		--so let the text use all the room the chrome leaves over
+		max_wid = highlightEnabled and (screen_w - overflow_w_hl) or (screen_w - overflow_w)
+	elseif not highlightEnabled then
+		max_wid = B_SETT.max_width_hl_off and
+					B_SETT.max_width_hl_off >= 20 and
+					B_SETT.max_width_hl_off <= 100 and
+					(B_SETT.max_width_hl_off / 100 * screen_w) or
+					screen_w * 0.4
+		max_wid = max_wid - overflow_w
+	else
+		max_wid = B_SETT.max_width_hl_on and
+					B_SETT.max_width_hl_on >= 20 and
+					B_SETT.max_width_hl_on <= 100 and
+					(B_SETT.max_width_hl_on / 100 * screen_w) or
+					screen_w * 0.6
+		max_wid = max_wid - overflow_w_hl
+	end
+
+	-- Expand max_wid if any word is longer than the configured width
+	max_wid = math.max(max_wid, getMaxWordWidth(title_text, font_.title_font))
+	max_wid = math.max(max_wid, getMaxWordWidth(orig_sleep_text, font_.stats_font))
+	if highlightEnabled then
+		max_wid = math.max(max_wid, getMaxWordWidth(random_highlight, font_.highlight_font))
+		if footer_text_parsed then
+			max_wid = math.max(max_wid, getMaxWordWidth(footer_text_parsed, font_.footer_font) + measureTextWidth("— ", font_.footer_font))
+		end
+	end
+
+	-- Ensure max_wid doesn't exceed screen width (minus overflow padding)
+	local absolute_max = highlightEnabled and (screen_w - overflow_w_hl) or (screen_w - overflow_w)
+	max_wid = math.min(max_wid, absolute_max)
+
+	local max_height = B_SETT.max_height >= 20 and
+						B_SETT.max_height <= 100 and
+						(B_SETT.max_height / 100 * screen_h) or
+						screen_h * 0.5
+	max_height = max_height - overflow_h
+
+	local title_widget = buildTextField(title_text, font_.title_font, max_height, max_wid, true, false, colors)
+	local title_dimen = title_widget:getSize()
+
+	local stats_widget = buildTextField(orig_sleep_text, font_.stats_font, max_height - title_dimen.h, max_wid, false, false, colors)
+	local stats_dimen = stats_widget:getSize()
+
+	local content_widget = VerticalGroup:new{
+		align = "left",
+		title_widget,
+		stats_widget,
+	}
+
+	if highlightEnabled then
+		local avail_h = max_height - title_dimen.h - stats_dimen.h
+		local highlight_widget = buildHighlightWidget(
+			random_highlight, footer_text_parsed, font_, dimen_, max_wid, avail_h, colors
+		)
+		table.insert(content_widget, VerticalSpan:new{width = dimen_.hl_wgt_clearance})
+		table.insert(content_widget, highlight_widget)
+	end
 
 	-- move custom position cont. to the left edge and replace child.
 	cus_pos_container.horizontal_position = 0
-	cus_pos_container.widget = content_widget
+	cus_pos_container.widget = wrapInStyledCard(content_widget, style, dimen_, screen_w, colors)
 
 	return og_uiMan_show(self, widget, ...)
 end
