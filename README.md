@@ -9,6 +9,7 @@ This is a *prettified* fork of an existing community patch. It keeps the origina
 - A **floating-card visual identity**: rounded corners plus a hard offset drop shadow, so the card reads as a tag sitting above the cover rather than a flat box.
 - **Menu-selectable fonts**: pick the title, stats, highlight and footer fonts from anything KOReader can see, right in the settings (defaults wired for the [ebook-fonts](https://github.com/nicoverbruggen/ebook-fonts) serif collection).
 - **Selectable banner styles**: the floating card, a pill, a full-width banner, an outlined ghost card, and a flat no-border box: pick one under Gear → Screen → Sleep screen → Banner style, no restart needed.
+- **Card color and live preview**: switch between light, dark, or automatic KOReader Night Mode polarity from the menu, and inspect the live banner over your cover with **Preview banner** without suspending the device.
 
 See [Credits](#credits) for the original authors.
 
@@ -81,7 +82,7 @@ All options live in the two tables at the top of the `.lua` file. Edit, save, re
 
 ### Banner styles
 
-Open **Gear → Screen → Sleep screen → Banner style**, placed right after **Sleep screen message** in both the reader and the file browser. Inside you get **Message style** (the five looks below, plus a "Default (from the config file)" entry that clears the pick again) and **Fonts** (see [Banner fonts](#banner-fonts)). The choice is saved with KOReader's settings and applies from the next sleep, no restart needed. If you have never picked one there, or cleared the pick, the `style` value in `B_SETT` is used instead.
+Open **Gear → Screen → Sleep screen → Banner style**, placed right after **Sleep screen message** in both the reader and the file browser. Inside you get **Message style** (the five looks below, plus a "Default (from the config file)" entry that clears the pick again), **Card color** (`Default`, `Light`, `Dark`, or `Follow KOReader night mode`), **Fonts** (see [Banner fonts](#banner-fonts)), and **Preview banner** (renders the live banner over your cover without suspending; tap or press any key to dismiss, or see an actionable prompt if a Sleep screen prerequisite is off). All menu choices save with KOReader's settings and apply immediately on the next sleep or preview, no restart needed. If you have never picked a style or color there, or cleared the pick, the `B_SETT` values in the patch file are used instead.
 
 ### Banner fonts
 

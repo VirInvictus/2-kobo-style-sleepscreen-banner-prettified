@@ -1,6 +1,6 @@
 # Spec: Kobo-style Sleepscreen Banner (Prettified)
 
-Status: implemented through **v2.2.0**. Reference device: jailbroken Kindle
+Status: implemented through **v2.3.0**. Reference device: jailbroken Kindle
 PaperWhite 6, KOReader v2026.07.2 (device-source verifications dated
 2026-09-14 are against this tree).
 
@@ -26,6 +26,7 @@ overrides set from the menu and win.
 | G_reader_settings key                | values                                      | fallback                     |
 |--------------------------------------|---------------------------------------------|------------------------------|
 | `screensaver_banner_style`           | `floating_card` `pill` `full_width` `outlined` `bracketed` | `B_SETT.style`, then `floating_card` |
+| `screensaver_banner_theme`           | `light` `dark` `night_mode`                 | `B_SETT.background` / `B_SETT.border_color` |
 | `screensaver_banner_title_font`      | full font path                              | `B_SETT.title_fontFace`      |
 | `screensaver_banner_stats_font`      | full font path                              | `B_SETT.stats_fontFace`      |
 | `screensaver_banner_highlight_font`  | full font path                              | `HL_SETT.highlight_fontFace` |
@@ -63,12 +64,16 @@ through as aliases.
   separator when Reader's `Do not show this book cover on sleep screen` toggle
   follows.
 - Submenu: **Message style** (a "Default (from the config file)" reset
-  item + the 5 radio items) + **Fonts** (4 role pickers, listed
+  item + the 5 radio items) + **Card color** (`Default`, `Light`, `Dark`,
+  `Follow KOReader night mode`) + **Fonts** (4 role pickers, listed
   alphabetically by label; duplicate basenames disambiguated as
-  `parent/filename`).
+  `parent/filename`) + **Preview banner** (non-suspending live preview via
+  `Screensaver:setup()` + `Screensaver:show()`, or an actionable
+  `InfoMessage` naming any missing Sleep screen prerequisite).
 - Each font picker lists "Default (from the config file)" plus every path
   from `FontList:getFontList()`, rendered in its own font.
-- Picks persist to `G_reader_settings` and apply from the next sleep.
+- Picks persist to `G_reader_settings` and apply from the next sleep or
+  live preview.
 
 ## 5. Highlight behavior
 
@@ -102,6 +107,10 @@ through as aliases.
   `dimen.margin` spans (0 for `full_width`), and horizontal width limits
   (`absolute_max`, `pill` `max_pad_x`) budget `shadow_offset` when a shadow
   is enabled so cards never clip past `screen_w`.
+- Preview relies on core `ui/screensaver` (`setup()`/`show()`, dismissed on
+  tap or keypress via `ScreenSaverWidget:onCloseWidget` ->
+  `Screensaver:cleanup()`, without hardware suspend) and
+  `ui/widget/infomessage` for prerequisite guidance.
 
 ## 7. Testing contract
 

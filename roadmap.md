@@ -19,9 +19,14 @@ This roadmap tracks the development phases for turning the static user patch int
 
 - [x] **Hide if N/A:** The highlight build is now guarded with `if highlightEnabled and random_highlight and random_highlight ~= ""`. Books with no eligible highlights (or any highlight that trims to an empty string) skip the whole section (accent line, quote, footer) instead of rendering an empty accent line with a blank space next to it.
 
+## Phase 3: Card Color & Live Preview ✅ (shipped in v2.3.0)
+
+- [x] **Card Color & Night Mode:** **Gear → Screen → Sleep screen → Banner style → Card color** (`Default`, `Light`, `Dark`, `Follow KOReader night mode`), persisted in `screensaver_banner_theme`, flipping card fill, text, footer, border, and dark-card drop shadow contrast at draw time without restarting KOReader.
+- [x] **Live Preview Banner:** **Gear → Screen → Sleep screen → Banner style → Preview banner** renders the active banner over the cover via `Screensaver:setup()` + `Screensaver:show()` without suspending the device (tap or press any key to dismiss), or displays an actionable `InfoMessage` naming any missing Sleep screen prerequisite.
+
 ## Testing
 
-`test/harness.lua` stubs KOReader's widget modules and exercises the patch headlessly: `MenuSorter:findById` menu injection, style persistence and fallback, `UIManager:show` pass-through guards, per-style card assembly with layout assertions, and draw-time font resolution (132 checks). Run it under **both** Lua 5.4 and LuaJIT: `lua test/harness.lua` (CI does the same on every push).
+`test/harness.lua` stubs KOReader's widget modules and exercises the patch headlessly: `MenuSorter:findById` menu injection, style and theme persistence/fallback, live preview guards, `UIManager:show` pass-through guards, per-style card assembly with layout assertions, and draw-time font resolution (155 checks). Run it under **both** Lua 5.4 and LuaJIT: `lua test/harness.lua` (CI does the same on every push).
 
 ## Open Verification
 

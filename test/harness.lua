@@ -110,9 +110,10 @@ local G_reader_settings = {
   isTrue = function(_, k) return store[k] == true end,
 }
 
-local UIManager = { passthrough = 0 }
+local UIManager = { passthrough = 0, last_widget = nil }
 UIManager.show = function(self, widget)
   UIManager.passthrough = UIManager.passthrough + 1
+  UIManager.last_widget = widget
 end
 
 local readermenu_calls, fm_calls = 0, 0
@@ -226,7 +227,25 @@ setmetatable(bb, { __index = function(_, k)
   if type(k) == "string" and k:match("^COLOR_GRAY_[1-9]$") then return k end
 end })
 
+local InfoMessageStub = mkclass("infomessage")
+local screensaver_setup_calls, screensaver_show_calls = 0, 0
+local ScreensaverStub = {
+  setup = function(self)
+    screensaver_setup_calls = screensaver_setup_calls + 1
+  end,
+  show = function(self)
+    screensaver_show_calls = screensaver_show_calls + 1
+    local textbox = { text = "page 1 of 400", free = function() end }
+    local cuspos = { widget = textbox }
+    local overlap = { { cover = true }, cuspos }
+    local widget = { { overlap }, name = "ScreenSaver" }
+    UIManager:show(widget)
+  end,
+}
+
 local stubs = {
+  ["ui/screensaver"] = ScreensaverStub,
+  ["ui/widget/infomessage"] = InfoMessageStub,
   ["ffi/blitbuffer"] = bb,
   ["apps/filemanager/filemanagerbookinfo"] = { expandString = function() return stub_title_text end },
   ["ui/widget/booklist"] = {
@@ -371,7 +390,10 @@ local bs = r_ss.sub_item_table[3]
 ok(bs.text == "Banner style", "entry text")
 local sub = bs.sub_item_table
 ok(sub[1] and sub[1].text == "Message style" and #sub[1].sub_item_table == 6, "Message style: Default reset + 5 looks")
-ok(sub[2] and sub[2].text == "Fonts" and #sub[2].sub_item_table == 4, "Fonts: 4 roles")
+ok(sub[2] and sub[2].text == "Card color" and #sub[2].sub_item_table == 4, "Card color: Default + Light + Dark + Follow night mode")
+ok(sub[3] and sub[3].text == "Fonts" and #sub[3].sub_item_table == 4, "Fonts: 4 roles")
+ok(sub[3].separator == true, "separator before Preview banner action")
+ok(sub[4] and sub[4].text == "Preview banner" and type(sub[4].callback) == "function", "Preview banner action entry present")
 
 local radios = {}
 for _, it in ipairs(sub[1].sub_item_table) do radios[it.text] = it end
@@ -385,7 +407,7 @@ ok(radios["Default (from the config file)"].checked_func() == false, "reset unch
 radios["Default (from the config file)"].callback()
 ok(store.screensaver_banner_style == nil, "reset entry clears the pick")
 
-local role = sub[2].sub_item_table[1] -- Title font
+local role = sub[3].sub_item_table[1] -- Title font
 local list = role.sub_item_table_func()
 ok(#list == 5, "font list = Default + 4 discovered fonts")
 ok(list[1].checked_func() == true, "Default checked when nothing persisted")
@@ -995,7 +1017,7 @@ do
     get_font_list_calls = get_font_list_calls + 1
     return dup_list
   end
-  local picker_items = sub[2].sub_item_table[1].sub_item_table_func()
+  local picker_items = sub[3].sub_item_table[1].sub_item_table_func()
   ok(get_font_list_calls >= 1, "font picker discovers fonts through FontList:getFontList()")
   local labels = {}
   for i = 2, #picker_items do labels[picker_items[i].text] = true end
@@ -1042,6 +1064,100 @@ do
       "wide pill with shadow_offset > margin stays within screen_w (" .. tostring(cp_wide_pill.widget:getSize().w) .. ")")
     stub_title_text = "Test Title"
   end)
+end
+
+print("== T20: Card color / night-mode polarity (#17) ==")
+do
+  local theme_radios = {}
+  for _, it in ipairs(sub[2].sub_item_table) do theme_radios[it.text] = it end
+  ok(theme_radios["Default (from the config file)"].checked_func() == true, "Card color defaults to config file")
+
+  -- Dark card mode
+  theme_radios["Dark"].callback()
+  ok(store.screensaver_banner_theme == "dark", "Dark theme persists to G_reader_settings")
+  ok(theme_radios["Dark"].checked_func() == true, "Dark radio shows checked")
+  local cp_dark = runStyle("floating_card", true)
+  local layer_dark = getCardLayer(cp_dark)
+  local card_dark = layer_dark[2]
+  ok(card_dark.background == "BLACK", "Dark mode sets BLACK card fill")
+  ok(layer_dark[1][2][2].background == "GRAY9", "Dark mode uses contrasting GRAY9 drop shadow")
+  local dark_texts = collectTextWidgets(card_dark[1])
+  ok(dark_texts[1].fgcolor == "WHITE" and dark_texts[1].bgcolor == "BLACK", "Dark mode flips text fg/bg")
+
+  -- Dark mode with outlined style keeps contrasting WHITE border
+  local cp_dark_out = runStyle("outlined", false)
+  local card_dark_out = getCardLayer(cp_dark_out)
+  ok(card_dark_out.background == "BLACK" and card_dark_out.color == "WHITE",
+    "Dark mode outlined style draws contrasting WHITE border")
+
+  -- Light mode explicitly forces light palette even if B_SETT.background = 1
+  theme_radios["Light"].callback()
+  local cp_light = runStyle("floating_card", false)
+  ok(getCardLayer(cp_light)[2].background == "WHITE", "Light mode sets WHITE card fill")
+
+  -- Follow KOReader night mode toggles with G_reader_settings night_mode
+  theme_radios["Follow KOReader night mode"].callback()
+  ok(store.screensaver_banner_theme == "night_mode", "Follow night mode persists")
+  store.night_mode = false
+  local cp_nm_off = runStyle("floating_card", false)
+  ok(getCardLayer(cp_nm_off)[2].background == "WHITE", "night_mode=false renders light card")
+  store.night_mode = true
+  local cp_nm_on = runStyle("floating_card", true)
+  ok(getCardLayer(cp_nm_on)[2].background == "BLACK", "night_mode=true renders dark card")
+  local nm_texts = collectTextWidgets(getCardLayer(cp_nm_on)[2][1])
+  ok(nm_texts[1].fgcolor == "WHITE" and nm_texts[1].bgcolor == "BLACK", "night_mode=true flips text colors")
+
+  -- Reset back to Default (from the config file)
+  theme_radios["Default (from the config file)"].callback()
+  ok(store.screensaver_banner_theme == nil, "Default resets screensaver_banner_theme")
+  store.night_mode = nil
+end
+
+print("== T21: Live Preview banner action and prerequisite guard messaging (#16) ==")
+do
+  local preview_item = sub[4]
+  ok(preview_item.keep_menu_open == true, "Preview banner keeps menu open unless prerequisites pass")
+
+  -- Prerequisites met: closes menu and invokes Screensaver:setup() + show()
+  store.screensaver_type = "cover"
+  store.screensaver_show_message = true
+  store.screensaver_message_container = "banner"
+  store.screensaver_banner_style = "floating_card"
+  screensaver_setup_calls, screensaver_show_calls = 0, 0
+  local menu_closed = 0
+  local fake_menu = { closeMenu = function() menu_closed = menu_closed + 1 end }
+  UIManager.last_widget = nil
+  preview_item.callback(fake_menu)
+  ok(menu_closed == 1, "Preview banner closes TouchMenu when prerequisites are met")
+  ok(screensaver_setup_calls == 1 and screensaver_show_calls == 1,
+    "Preview banner runs Screensaver:setup() and Screensaver:show()")
+  ok(UIManager.last_widget and UIManager.last_widget.name == "ScreenSaver"
+    and getCardLayer(UIManager.last_widget[1][1][2])._kind == "overlapgroup",
+    "Preview banner renders the restyled banner card through UIManager:show")
+
+  -- Missing message container = banner -> InfoMessage, menu stays open, no Screensaver:show
+  screensaver_setup_calls, screensaver_show_calls, menu_closed = 0, 0, 0
+  store.screensaver_message_container = "box"
+  UIManager.last_widget = nil
+  preview_item.callback(fake_menu)
+  ok(menu_closed == 0 and screensaver_show_calls == 0,
+    "Preview guard blocks Screensaver:show when container is not banner")
+  ok(UIManager.last_widget and UIManager.last_widget._kind == "infomessage"
+    and UIManager.last_widget.text:find("Banner", 1, true) ~= nil,
+    "Preview guard shows InfoMessage naming Banner container setting")
+  store.screensaver_message_container = "banner"
+
+  -- Missing show_message and wrong wallpaper type -> InfoMessage names both
+  store.screensaver_show_message = false
+  store.screensaver_type = "disable"
+  UIManager.last_widget = nil
+  preview_item.callback(fake_menu)
+  ok(UIManager.last_widget and UIManager.last_widget._kind == "infomessage"
+    and UIManager.last_widget.text:find("Sleep screen message", 1, true) ~= nil
+    and UIManager.last_widget.text:find("Wallpaper", 1, true) ~= nil,
+    "Preview guard InfoMessage lists all missing Sleep screen settings")
+  store.screensaver_show_message = true
+  store.screensaver_type = "cover"
 end
 
 print(string.format("\n%d passed, %d failed", PASS, FAIL))

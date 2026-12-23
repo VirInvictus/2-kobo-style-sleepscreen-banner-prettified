@@ -2,6 +2,15 @@
 --redesigns the inbuilt 'banner' type sleep screen message to
 --make it look like the kobo lockscreen tag.
 
+--[ v2.3.0 ]
+--menu/theme: add Card color submenu (Default / Light / Dark / Follow
+--KOReader night mode) persisted in screensaver_banner_theme, flipping
+--card fill, text, footer, border, and dark-card shadow contrast without
+--requiring a restart (#17)
+--menu/preview: add Preview banner action under Banner style that renders
+--a live non-suspending Screensaver preview on demand, or shows an
+--actionable InfoMessage naming any missing Sleep screen prerequisite (#16)
+
 --[ v2.2.0 ]
 --menu: move Banner style into Gear -> Screen -> Sleep screen right after
 --Sleep screen message via MenuSorter:findById post-hook on ReaderMenu
@@ -221,6 +230,18 @@ local BANNER_STYLE_ITEMS = {
 	{ id = "bracketed",		text = _("Flat box"),		help_text = _("Solid backing behind the text: no border, corners or shadow.") },
 }
 
+local BANNER_THEME_ITEMS = {
+	{ id = "light",			text = _("Light"),						help_text = _("White card with dark text regardless of B_SETT.background.") },
+	{ id = "dark",			text = _("Dark"),						help_text = _("Black card with light text and a contrasting shadow.") },
+	{ id = "night_mode",	text = _("Follow KOReader night mode"),	help_text = _("Use a dark card when KOReader Night Mode is active, and a light card otherwise.") },
+}
+
+local VALID_BANNER_THEMES = {
+	light = true,
+	dark = true,
+	night_mode = true,
+}
+
 local function getBannerStyle()
 	-- menu choice first, then the B_SETT default, then floating card
 	local style = G_reader_settings:readSetting("screensaver_banner_style")
@@ -231,6 +252,14 @@ local function getBannerStyle()
 		style = "floating_card"
 	end
 	return style
+end
+
+local function getBannerTheme()
+	local theme = G_reader_settings:readSetting("screensaver_banner_theme")
+	if VALID_BANNER_THEMES[theme] then
+		return theme
+	end
+	return nil
 end
 
 --------------------------------------------------------------------
@@ -431,24 +460,104 @@ local function buildFontRoleItem(role)
 	}
 end
 
+local function buildThemeItems()
+	local items = {
+			{
+					text = _("Default (from the config file)"),
+					help_text = _("Clear the menu pick and use B_SETT.background and B_SETT.border_color."),
+					checked_func = function()
+						return getBannerTheme() == nil
+					end,
+					callback = function()
+						G_reader_settings:delSetting("screensaver_banner_theme")
+					end,
+					radio = true,
+			},
+	}
+	for _, item in ipairs(BANNER_THEME_ITEMS) do
+		table.insert(items, {
+				text = item.text,
+				help_text = item.help_text,
+				checked_func = function()
+					return getBannerTheme() == item.id
+				end,
+				callback = function()
+					G_reader_settings:saveSetting("screensaver_banner_theme", item.id)
+				end,
+				radio = true,
+		})
+	end
+	return items
+end
+
+local function getPreviewMissingPrerequisites()
+	local missing = {}
+	local screensaver_type = G_reader_settings:readSetting("screensaver_type")
+	if screensaver_type ~= "cover"
+	   and screensaver_type ~= "random_image"
+	   and screensaver_type ~= "document_cover" then
+		table.insert(missing, _("Set Wallpaper to book cover, custom image or cover, or random image"))
+	end
+	if not G_reader_settings:isTrue("screensaver_show_message") then
+		table.insert(missing, _("Enable Sleep screen message"))
+	end
+	if G_reader_settings:readSetting("screensaver_message_container") ~= "banner" then
+		table.insert(missing, _("Set Sleep screen message position/style to Banner"))
+	end
+	return missing
+end
+
+local function previewBanner(touchmenu_instance)
+	local missing = getPreviewMissingPrerequisites()
+	if #missing > 0 then
+		local ok_info, InfoMessage = pcall(require, "ui/widget/infomessage")
+		if ok_info and InfoMessage then
+			UIManager:show(InfoMessage:new{
+				text = _("Banner preview needs these Sleep screen settings:\n- ")
+					.. table.concat(missing, "\n- "),
+			})
+		end
+		return
+	end
+	if touchmenu_instance and touchmenu_instance.closeMenu then
+		touchmenu_instance:closeMenu()
+	end
+	local ok_ss, Screensaver = pcall(require, "ui/screensaver")
+	if ok_ss and Screensaver and Screensaver.setup and Screensaver.show then
+		Screensaver:setup()
+		Screensaver:show()
+	end
+end
+
 local function buildBannerMenu()
 	return {
 			id = BANNER_MENU_ID,
 			text = _("Banner style"),
-			help_text = _("Look and fonts of the message banner drawn over the sleep screen wallpaper."),
+			help_text = _("Look, card color, fonts, and live preview of the sleep screen message banner."),
 			sub_item_table = {
 					{
 							text = _("Message style"),
 							sub_item_table = buildStyleItems(),
 					},
 					{
+							text = _("Card color"),
+							sub_item_table = buildThemeItems(),
+					},
+					{
 							text = _("Fonts"),
+							separator = true,
 							sub_item_table = {
 									buildFontRoleItem(BANNER_FONT_ROLES[1]),
 									buildFontRoleItem(BANNER_FONT_ROLES[2]),
 									buildFontRoleItem(BANNER_FONT_ROLES[3]),
 									buildFontRoleItem(BANNER_FONT_ROLES[4]),
 							},
+					},
+					{
+							text = _("Preview banner"),
+							help_text = _("Show the current sleep screen banner over the cover without suspending. Tap or press any key to dismiss."),
+							keep_menu_open = true,
+							callback = previewBanner,
 					},
 			},
 	}
@@ -502,19 +611,44 @@ hookBannerMenu("apps/reader/modules/readermenu")
 hookBannerMenu("apps/filemanager/filemanagermenu")
 
 local function resolveCardColors(style)
-	local is_dark = B_SETT.background == 1
+	local theme = getBannerTheme()
+	local config_dark = B_SETT.background == 1
+	local is_dark
+	if theme == "dark" then
+		is_dark = true
+	elseif theme == "light" then
+		is_dark = false
+	elseif theme == "night_mode" then
+		is_dark = G_reader_settings:isTrue("night_mode")
+	else
+		is_dark = config_dark
+	end
+
 	local bg = is_dark and Bb.COLOR_BLACK or Bb.COLOR_WHITE
 	local fg = is_dark and Bb.COLOR_WHITE or Bb.COLOR_BLACK
 	local footer = is_dark and Bb.COLOR_GRAY_9 or Bb.COLOR_GRAY_4
-	local border = B_SETT.border_color == 1 and Bb.COLOR_BLACK or Bb.COLOR_WHITE
+	local border_dark = B_SETT.border_color == 1
+	if theme ~= nil and is_dark ~= config_dark then
+		border_dark = not border_dark
+	end
+	local border = border_dark and Bb.COLOR_BLACK or Bb.COLOR_WHITE
 	if style and style.contrast_border and border == bg then
 		border = is_dark and Bb.COLOR_WHITE or Bb.COLOR_BLACK
+	end
+	local shadow
+	if theme ~= nil and is_dark then
+		shadow = Bb.COLOR_GRAY_9
+	else
+		shadow = (B_SETT.shadow_gray_level
+			and Bb["COLOR_GRAY_" .. tostring(B_SETT.shadow_gray_level)])
+			or (is_dark and Bb.COLOR_GRAY_9 or Bb.COLOR_GRAY_4)
 	end
 	return {
 		bg = bg,
 		fg = fg,
 		footer = footer,
 		border = border,
+		shadow = shadow,
 	}
 end
 
@@ -919,11 +1053,8 @@ local function wrapInStyledCard(content_widget, style, dimen, screen_w, colors)
 	if shadow_off > 0 then
 		local csize = card:getSize()
 		local off = shadow_off
-		local shadow_gray = (B_SETT.shadow_gray_level
-			and Bb["COLOR_GRAY_" .. tostring(B_SETT.shadow_gray_level)])
-			or Bb.COLOR_GRAY_4
 		local shadow_box = FrameContainer:new{
-			background = shadow_gray,
+			background = colors.shadow,
 			radius = card.radius,
 			bordersize = 0,
 			margin = 0,
