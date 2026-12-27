@@ -67,9 +67,10 @@ semantics), tab-indented, and deliberately one drop-in file.
 - KOReader must be fully restarted to (re)load patches; restarting kills the
   SSH server, so restarts happen on the device, not remotely.
 - After any crash: `tail -120 /mnt/us/koreader/crash.log` and read
-  `/mnt/us/koreader/VERSION` before guessing. Device frontend sources are
-  readable under `/mnt/us/koreader/frontend/`; check them instead of
-  trusting master.
+  `/mnt/us/koreader/git-rev` before guessing (the old `VERSION` file no
+  longer exists; the version lives in `git-rev` on v2026.07+). Device
+  frontend sources are readable under `/mnt/us/koreader/frontend/`; check
+  them instead of trusting master.
 - The user's `~/.zshrc` has mount-kindle/unmount-kindle aliases (KINDLE_IP
   may be stale); use them as a reference, never edit them.
 
