@@ -142,6 +142,10 @@ It also hooks the settings menu. After `ReaderMenu` or `FileManagerMenu` runs `s
 - Distributed through the KOReader plugin app store, which pointed at the zenixlabs repo.
 - Prettified fork (floating-card design, font wiring): **VirInvictus**.
 
+## On the site
+
+The [Kobo-style sleepscreen banner entry](https://virinvictus.github.io/codex/kobo-style-sleepscreen-banner/) in the Vir Invictus software catalogue.
+
 ## License
 
 Licensed under the **GNU Affero General Public License v3.0** (AGPL-3.0), matching KOReader, on which this patch depends. See [`LICENSE`](LICENSE) for the full text.
