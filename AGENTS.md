@@ -40,10 +40,24 @@ semantics), tab-indented, and deliberately one drop-in file.
   Strings containing `\n` must use `TextBoxWidget` (not `TextWidget`), and
   both `TextWidget` and `TextBoxWidget` immediately crash on `self.face.ftsize`
   if `face` is `nil`.
+- **`TextBoxWidget` needs positive dimensions.** A nonpositive width can
+  stall the non-xtext line splitter. A supplied height below one line grows
+  to one line, so compare the measured size against the remaining budget.
 - `Font:getFace(path, size)` accepts full paths; `FontList:getFontList()`
   (falling back to `FontList.fontlist`) returns discovered full paths.
   Resolve user picks by full path, config names by basename lookup against
   that list, and always end the fallback chain at `cfont`.
+  Pass a positive size for full font paths. They have no built-in alias size.
+- **Night Mode inverts the framebuffer.** Compensate for that inversion
+  when painting an explicit card color and keep the file-configured
+  default subject to KOReader's normal inversion.
+- **Preview and real sleep have different dismissal paths.** The gesture
+  overlay can consume input and rely on a wake event. Keep it out of
+  preview without writing to settings. `Screensaver:setup()` can suppress
+  `show_message` for book cover exclusions, so inspect it before showing
+  the preview and clean up if the message is hidden.
+- **Load gettext with `require("gettext")`.** KOReader modules load it
+  locally and do not require a global `_`.
 - KOReader's highlight drawer name is `strikeout`, never `strikethrough`
   (the v2.1.4 fix; `allowed_hl_styles` must key the real drawer names).
 - Device-verified against the v2026.07.2 frontend sources (2026-09-14):

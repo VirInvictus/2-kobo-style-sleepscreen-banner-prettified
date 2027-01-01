@@ -1,6 +1,6 @@
 # Kobo-style Sleepscreen Banner (Prettified)
 
-> **Status: complete and stable.** Bug reports welcome; feature development is closed.
+> **Status: stable and in maintenance.** Bug reports and targeted fixes are welcome. Feature development is closed.
 
 A [KOReader](https://koreader.rocks) user patch that redesigns the built-in "banner" sleep-screen message into a Kobo-lockscreen-style **floating card** laid over your book cover. The card shows the book title, reading progress, and (optionally) a random highlight pulled from the book you were last reading.
 
@@ -21,7 +21,7 @@ When your device sleeps, instead of the plain KOReader message you get a card co
 - **Stats line**, whatever you set your KOReader sleep message to (for example `page %c of %t`, or an author line plus a counter).
 - **A random highlight** from the last book, as an italic pull-quote with an accent rule and an attribution footer ("saved on ... at ...").
 
-Everything sits inside an opaque, rounded, shadowed card. The card is drawn once on suspend, so there is no E Ink refresh cost while you read.
+The default style sits inside an opaque, rounded, shadowed card. It is drawn on suspend or when you open the preview, so there is no E Ink refresh cost while you read.
 
 ## Requirements
 
@@ -38,11 +38,10 @@ Everything sits inside an opaque, rounded, shadowed card. The card is drawn once
 
 ## KOReader setup
 
-The patch only takes over when the stock sleep screen is configured as a message-over-cover banner. In KOReader set:
+The patch takes over when the stock sleep screen is configured as a message over an image. Open **Gear → Screen → Sleep screen** and choose the following.
 
-- **Screensaver → Wallpaper**: `Show book cover on sleep screen`, `Show custom image or cover on sleep screen`, or `Show random image from folder on sleep screen` (`cover`, `document_cover`, or `random_image`; verified against KOReader v2026.07.2).
-- **Screensaver → Message**: enabled.
-- **Screensaver → Message position/style**: the `banner` container.
+- Under **Wallpaper**, choose **Show book cover on sleep screen**, **Show custom image or cover on sleep screen**, or **Show random image from folder on sleep screen**.
+- Under **Sleep screen message**, enable the message and choose **Container and position → Banner**.
 
 Because the patch draws the title separately (via `title_text`, default `%T`), set your KOReader sleep message so it does not repeat the title. For example a message of:
 
@@ -82,11 +81,9 @@ All options live in the two tables at the top of the `.lua` file. Edit, save, re
 
 ### Banner styles
 
-Open **Gear → Screen → Sleep screen → Banner style**, placed right after **Sleep screen message** in both the reader and the file browser. Inside you get **Message style** (the five looks below, plus a "Default (from the config file)" entry that clears the pick again), **Card color** (`Default`, `Light`, `Dark`, or `Follow KOReader night mode`), **Fonts** (see [Banner fonts](#banner-fonts)), and **Preview banner** (renders the live banner over your cover without suspending; tap or press any key to dismiss, or see an actionable prompt if a Sleep screen prerequisite is off). All menu choices save with KOReader's settings and apply immediately on the next sleep or preview, no restart needed. If you have never picked a style or color there, or cleared the pick, the `B_SETT` values in the patch file are used instead.
+Open **Gear → Screen → Sleep screen → Banner style**, right after **Sleep screen message** in the reader and the file browser. **Message style** offers the five looks below. **Card color** offers **Light**, **Dark**, and **Follow KOReader night mode**. Both menus have a **Default (from the config file)** entry that clears the saved choice. With the default color, KOReader inverts the file-configured colors in Night Mode. Choices apply on the next sleep or preview without a restart.
 
-### Banner fonts
-
-Under **Banner style → Fonts** you can pick the font for each of the four text roles (title, stats, highlight and footer) from every font file KOReader can see, listed alphabetically (each entry renders in its own font; if two directories contain the same font filename, the picker shows `parent/filename` to tell them apart). The pick is saved with KOReader's settings; choose "Default (from the config file)" to go back to the `B_SETT` values. Resolution is by font *file* name, in any subdirectory of `koreader/fonts/`, so collection-specific layouts (e.g. `relaxed-core-fonts/Libron_R-Bold.ttf`) work as-is.
+**Preview banner** draws the banner without suspending. Tap or press any key to dismiss it, including when real sleep uses an exit gesture. If a required setting or a cover exclusion hides the message, the preview points you to the relevant Sleep screen settings.
 
 | Style | Look |
 | --- | --- |
@@ -95,6 +92,10 @@ Under **Banner style → Fonts** you can pick the font for each of the four text
 | `full_width` | The classic banner: spans the whole screen width flush against the edges, square corners, no shadow. `max_width_hl_off` / `max_width_hl_on` don't apply in this style; the text simply uses all the width the card has. |
 | `outlined` | A ghost card: your usual background and corner radius, with an extra-thick 5 px border (automatically contrasting with the card fill when both `B_SETT` colors match) and no drop shadow. |
 | `bracketed` | Shown in the menu as **Flat box**: a plain solid backing behind the text, with no border, no rounded corners and no shadow. Just enough background to keep everything readable. (v2.1.0's rules-on-the-cover look was retired in v2.1.2.) |
+
+### Banner fonts
+
+Under **Banner style → Fonts**, choose a font for the title, stats, highlight, or footer. The picker shows discovered fonts alphabetically. Each entry renders in its own font, and duplicate filenames show `parent/filename`. Choose **Default (from the config file)** to clear a saved pick. See [Fonts](#fonts) for the default faces and fallback behavior.
 
 ### Highlights (`HL_SETT`)
 
@@ -126,7 +127,7 @@ The defaults expect the serif **Libron** from the [ebook-fonts](https://github.c
 
 Note the `_R` infix: that's how the current ebook-fonts collection names these files (on the device they land under `koreader/fonts/relaxed-core-fonts/`). Older releases used `Libron-Bold.ttf`-style names; if yours are named that way, rename them or just pick them in the menu.
 
-You don't have to install anything, though: every font KOReader can see is selectable under **Banner style → Fonts**, and anything unresolvable falls back to your KOReader UI font. Aliases like `cfont` still work in `B_SETT` too.
+The patch looks for configured filenames in every font directory KOReader discovers. It also accepts aliases like `cfont`. Missing fonts fall back to stock KOReader fonts.
 
 ## How it works
 

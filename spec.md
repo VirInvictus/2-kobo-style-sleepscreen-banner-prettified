@@ -1,6 +1,6 @@
 # Spec: Kobo-style Sleepscreen Banner (Prettified)
 
-Status: implemented through **v2.3.0**. Reference device: jailbroken Kindle
+Status: implemented through **v2.3.1**. Reference device: jailbroken Kindle
 PaperWhite 6, KOReader v2026.07.2 (device-source verifications dated
 2026-09-14 are against this tree).
 
@@ -17,6 +17,8 @@ PaperWhite 6, KOReader v2026.07.2 (device-source verifications dated
 - the banner container exposes the stock TextBoxWidget layout
 
 Everything else passes through untouched.
+The stock banner also stays in place when the styled card cannot fit
+its padding, border, margins, shadow, and at least one line of content.
 
 ## 2. Settings
 
@@ -42,6 +44,7 @@ the KOReader UI font face (`cfont`). Missing font filenames across all
 seven KOReader extensions (`ttf`, `ttc`, `cff`, `otf`, `otc`, `woff`,
 `woff2`, case-insensitive) resolve to `nil` instead of being passed
 through as aliases.
+Missing or nonpositive configured sizes use the defaults for their roles.
 
 ## 3. Styles
 
@@ -52,6 +55,11 @@ through as aliases.
 | `full_width`    | `B_SETT` | 0             | off               | none         | card spans `screen_w` via LeftContainer; `max_width_*` ignored |
 | `outlined`      | 5 px    | `B_SETT.radius` | off             | yes          | ghost card; enforces a contrasting border color when `B_SETT.border_color == B_SETT.background` |
 | `bracketed`     | 0       | 0             | off               | yes          | menu label **"Flat box"**: bare solid backing; id kept from v2.1.0 for settings compatibility |
+
+The text shares one height budget after subtracting card chrome and shadow.
+Only complete lines fit in that budget. The highlight is optional, and its
+footer can be omitted when it would crowd out the quote or its prefix would
+use the remaining width.
 
 ## 4. Settings menu
 
@@ -69,11 +77,16 @@ through as aliases.
   alphabetically by label; duplicate basenames disambiguated as
   `parent/filename`) + **Preview banner** (non-suspending live preview via
   `Screensaver:setup()` + `Screensaver:show()`, or an actionable
-  `InfoMessage` naming any missing Sleep screen prerequisite).
+  `InfoMessage` naming any missing Sleep screen prerequisite or cover
+  exclusion). Preview permits tap or key dismissal with a sleep exit gesture
+  configured and does not write settings.
 - Each font picker lists "Default (from the config file)" plus every path
   from `FontList:getFontList()`, rendered in its own font.
 - Picks persist to `G_reader_settings` and apply from the next sleep or
   live preview.
+- **Light** and **Dark** keep their displayed colors in Night Mode.
+  **Follow KOReader night mode** follows the live screen state. With
+  **Default**, KOReader applies its usual inversion to the file-configured colors.
 
 ## 5. Highlight behavior
 
@@ -89,8 +102,12 @@ through as aliases.
   when the active `ReaderUI` document matches `lastfile`.
 - If none survive, the entire highlight section (accent rule, quote,
   footer) is skipped.
-- The shown highlight is randomized but never repeats back-to-back, and
-  footer attribution reads metadata directly from the selected highlight.
+- Every eligible highlight can be chosen on the first draw for a book.
+  Subsequent draws for the same book skip the previous index when at least
+  two choices are available. Footer attribution reads the selected highlight.
+  Tokens expand once, so token-like text inside metadata is preserved.
+  An empty page label falls back to the page number and missing metadata
+  fields display `N/A`.
 
 ## 6. Compatibility
 

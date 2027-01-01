@@ -1,5 +1,12 @@
 # Patch Notes
 
+## v2.3.1 (2027-01-01): Fix banner colors, preview dismissal, and layout bounds
+*   **Card color.** Light, Dark, and Follow KOReader night mode now display as selected. Default still uses KOReader's usual Night Mode inversion of the file-configured colors.
+*   **Preview banner.** Tap or press a key to dismiss a preview even if real sleep uses an exit gesture. If a cover exclusion hides the message, the menu stays open and the preview explains where to check the setting.
+*   **Card bounds.** Multiline blocks share their height budget. When space is tight, the card can omit the footer or highlight. If the card cannot fit, KOReader shows the stock banner.
+*   **Highlight text and fonts.** Footer substitutions preserve token-like metadata and handle empty fields. Each book's first highlight draw can pick any eligible quote. Invalid font sizes use their defaults, and menu strings use KOReader's gettext.
+*   **Tests and docs.** Shared the preview and sleep prerequisites and shadow calculations, covered the live reader and disabled options, and updated the setup instructions and roadmap.
+
 ## v2.3.0 (2026-12-22): Add live banner preview and dark-card night-mode polarity
 *   **New: live Preview banner action.** Added **Preview banner** under **Gear → Screen → Sleep screen → Banner style** so you can inspect style, color, and font changes over your book cover on demand without suspending the device (tap or press any key to dismiss). If a Sleep screen prerequisite (Wallpaper type, Sleep screen message, or Banner container) is off, the menu stays open and shows an `InfoMessage` naming the missing setting(s).
 *   **New: Card color and KOReader Night Mode support.** Added **Card color** under **Banner style** (`Default (from the config file)`, `Light`, `Dark`, and `Follow KOReader night mode`), saved in `screensaver_banner_theme` and applied immediately on the next sleep or preview without a restart. Dark cards flip fill, primary text, footer accent gray, border polarity (preserving contrasting borders in `outlined`), and drop shadow contrast (`COLOR_GRAY_9`).
