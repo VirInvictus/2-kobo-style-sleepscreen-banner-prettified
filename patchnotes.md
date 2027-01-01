@@ -1,5 +1,9 @@
 # Patch Notes
 
+## v2.4.0 (2027-01-01): Show active banner settings and add card alignment
+*   **Active settings.** Message style and Card color show their current selections in Banner style. The reset entries show the configured defaults, and a selected font with a duplicate filename keeps its folder label.
+*   **Card alignment.** Choose Left, Center, or Right for the card over the cover. Left is the default, and Full width always spans the screen. Sleep and preview use the same selection.
+
 ## v2.3.1 (2027-01-01): Fix banner colors, preview dismissal, and layout bounds
 *   **Card color.** Light, Dark, and Follow KOReader night mode now display as selected. Default still uses KOReader's usual Night Mode inversion of the file-configured colors.
 *   **Preview banner.** Tap or press a key to dismiss a preview even if real sleep uses an exit gesture. If a cover exclusion hides the message, the menu stays open and the preview explains where to check the setting.

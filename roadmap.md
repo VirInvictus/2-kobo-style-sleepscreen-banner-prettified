@@ -7,6 +7,7 @@ The single-file patch is in maintenance. See [spec.md](spec.md) for current beha
 - **Phases 1–2 (v2.1.0, 2026-08-27).** Added the five selectable banner styles and omitted the highlight block when no eligible quote is available.
 - **Phase 3 (v2.3.0, 2026-12-22).** Added Card color and a live preview.
 - **Maintenance (v2.3.1, 2027-01-01).** Corrected Night Mode colors and preview dismissal, and bounded card text to the available space.
+- **Menu refinements (v2.4.0, 2027-01-01).** Showed active settings inline and added optional horizontal card alignment.
 
 ## Testing
 

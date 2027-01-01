@@ -425,25 +425,31 @@ ok(ran_dis, "missing/disabled screensaver node degrades cleanly (" .. tostring(e
 local bs = r_ss.sub_item_table[3]
 ok(bs.text == "Banner style", "entry text")
 local sub = bs.sub_item_table
-ok(sub[1] and sub[1].text == "Message style" and #sub[1].sub_item_table == 6, "Message style: Default reset + 5 looks")
-ok(sub[2] and sub[2].text == "Card color" and #sub[2].sub_item_table == 4, "Card color: Default + Light + Dark + Follow night mode")
-ok(sub[3] and sub[3].text == "Fonts" and #sub[3].sub_item_table == 4, "Fonts: 4 roles")
-ok(sub[3].separator == true, "separator before Preview banner action")
-ok(sub[4] and sub[4].text == "Preview banner" and type(sub[4].callback) == "function", "Preview banner action entry present")
+ok(sub[1] and sub[1].text_func() == "Message style: Floating card" and #sub[1].sub_item_table == 6,
+  "Message style shows the active default and lists five looks")
+ok(sub[2] and sub[2].text_func() == "Card color: Default" and #sub[2].sub_item_table == 4,
+  "Card color shows Default and lists three explicit colors")
+ok(sub[3] and sub[3].text_func() == "Card alignment: Left" and #sub[3].sub_item_table == 4,
+  "Card alignment starts on the left and lists three explicit positions")
+ok(sub[4] and sub[4].text == "Fonts" and #sub[4].sub_item_table == 4, "Fonts: 4 roles")
+ok(sub[4].separator == true, "separator before Preview banner action")
+ok(sub[5] and sub[5].text == "Preview banner" and type(sub[5].callback) == "function", "Preview banner action entry present")
 
 local radios = {}
 for _, it in ipairs(sub[1].sub_item_table) do radios[it.text] = it end
-ok(radios["Default (from the config file)"] ~= nil, "Message style has the Default reset entry")
-ok(radios["Default (from the config file)"].checked_func() == true, "reset checked when nothing persisted")
-ok(radios["Floating card"].checked_func() == true, "default style floating_card (B_SETT.style)")
+local default_style = radios["Default (from the config file): Floating card"]
+ok(default_style.checked_func(), "the only checked style row is the labeled default")
+ok(not radios["Floating card"].checked_func(), "explicit Floating card is unchecked before any pick")
 radios["Pill"].callback()
 ok(store.screensaver_banner_style == "pill", "style callback persists")
 ok(radios["Pill"].checked_func() == true, "checked_func follows persisted choice")
-ok(radios["Default (from the config file)"].checked_func() == false, "reset unchecked while a pick is stored")
-radios["Default (from the config file)"].callback()
+ok(not default_style.checked_func(), "reset unchecked while a pick is stored")
+ok(sub[1].text_func() == "Message style: Pill", "style row updates after a pick")
+default_style.callback()
 ok(store.screensaver_banner_style == nil, "reset entry clears the pick")
+ok(sub[1].text_func() == "Message style: Floating card", "style row rereads the config default after reset")
 
-local role = sub[3].sub_item_table[1] -- Title font
+local role = sub[4].sub_item_table[1] -- Title font
 local list = role.sub_item_table_func()
 ok(#list == 5, "font list = Default + 4 discovered fonts")
 ok(list[1].checked_func() == true, "Default checked when nothing persisted")
@@ -1068,13 +1074,21 @@ do
     get_font_list_calls = get_font_list_calls + 1
     return dup_list
   end
-  local picker_items = sub[3].sub_item_table[1].sub_item_table_func()
+  local title_role = sub[4].sub_item_table[1]
+  local picker_items = title_role.sub_item_table_func()
   ok(get_font_list_calls >= 1, "font picker discovers fonts through FontList:getFontList()")
   local labels = {}
-  for i = 2, #picker_items do labels[picker_items[i].text] = true end
-  ok(labels["Libron_R-Bold.ttf"] == true, "unique font basename stays bare")
-  ok(labels["noto/NotoSans-Regular.ttf"] == true and labels["system/NotoSans-Regular.ttf"] == true,
+  for i = 2, #picker_items do labels[picker_items[i].text] = picker_items[i] end
+  ok(labels["Libron_R-Bold.ttf"] ~= nil, "unique font basename stays bare")
+  ok(labels["noto/NotoSans-Regular.ttf"] and labels["system/NotoSans-Regular.ttf"],
     "duplicate font basenames disambiguated with parent folder")
+  ok(title_role.text_func() == "Title font: Libron_R-Bold.ttf", "role shows the configured font before a pick")
+  labels["noto/NotoSans-Regular.ttf"].callback()
+  ok(title_role.text_func() == "Title font: noto/NotoSans-Regular.ttf", "role uses the first pick's disambiguated font label")
+  labels["system/NotoSans-Regular.ttf"].callback()
+  ok(title_role.text_func() == "Title font: system/NotoSans-Regular.ttf", "role distinguishes the other font with the same basename")
+  picker_items[1].callback()
+  ok(title_role.text_func() == "Title font: Libron_R-Bold.ttf", "font reset restores the configured label")
   stubs["fontlist"].fontlist = orig_list
   stubs["fontlist"].getFontList = function(self) return self.fontlist end
 
@@ -1121,7 +1135,8 @@ print("== T20: displayed card colors in Night Mode (#21) ==")
 do
   local radios = {}
   for _, item in ipairs(sub[2].sub_item_table) do radios[item.text] = item end
-  local default = radios["Default (from the config file)"]
+  local default_label = "Default (from the config file): Light"
+  local default = radios[default_label]
   ok(default.checked_func(), "Card color defaults to the config file")
 
   for _, night_mode in ipairs({ false, true }) do
@@ -1131,7 +1146,7 @@ do
       return night_mode and color:invert() or color
     end
     for _, choice in ipairs({
-      { "Default (from the config file)", nil, night_mode },
+      { default_label, nil, night_mode },
       { "Light", "light", false },
       { "Dark", "dark", true },
       { "Follow KOReader night mode", "night_mode", night_mode },
@@ -1140,6 +1155,7 @@ do
       local message = label .. ", Night Mode " .. tostring(night_mode)
       radios[label].callback()
       ok(store.screensaver_banner_theme == id and radios[label].checked_func(), message .. " persists")
+      ok(sub[2].text_func() == "Card color: " .. (id and label or "Default"), message .. " appears in the card color row")
       local cp = runStyle("floating_card", true)
       local layer = getCardLayer(cp)
       local card = layer[2]
@@ -1166,7 +1182,7 @@ end
 
 print("== T21: Live Preview banner action and prerequisite guard messaging (#16) ==")
 do
-  local preview_item = sub[4]
+  local preview_item = sub[5]
   ok(preview_item.keep_menu_open == true, "Preview banner keeps menu open unless prerequisites pass")
 
   -- Prerequisites met: closes menu and invokes Screensaver:setup() + show()
@@ -1375,6 +1391,50 @@ do
       end
     end)
   end
+end
+
+print("== T26: horizontal alignment and margins (#30) ==")
+do
+  local alignment_menu = sub[3]
+  local radio_items = {}
+  for _, item in ipairs(alignment_menu.sub_item_table) do radio_items[item.text] = item end
+  local reset = radio_items["Default (Left)"]
+  ok(reset.checked_func() and not radio_items.Left.checked_func(), "default is the only initially checked alignment")
+
+  for _, choice in ipairs({ { "Left", "left", 0 }, { "Center", "center", 0.5 }, { "Right", "right", 1 } }) do
+    local text, id, position = choice[1], choice[2], choice[3]
+    radio_items[text].callback()
+    ok(store.screensaver_banner_align == id and radio_items[text].checked_func() and not reset.checked_func(),
+      text .. " persists and shows a single selected radio")
+    ok(alignment_menu.text_func() == "Card alignment: " .. text, "alignment row updates to " .. text)
+    for _, style in ipairs({ "floating_card", "pill", "full_width", "outlined", "bracketed" }) do
+      local cp = runStyle(style, true)
+      local width = cp.widget:getSize().w
+      local expected_position = style == "full_width" and 0 or position
+      local margin = style == "full_width" and 0 or 10
+      ok(cp.horizontal_position == expected_position, style .. " uses the expected position for " .. text)
+      ok(cp.widget[1].width == margin and cp.widget[3].width == margin and width <= 1000,
+        style .. " fits with symmetric horizontal clearance")
+      if text == "Right" then
+        local widget_x = math.floor((1000 - width) * cp.horizontal_position)
+        local layer = getCardLayer(cp)
+        ok(1000 - (widget_x + margin + layer:getSize().w) == margin,
+          style .. " right-aligns with the expected gap at the bezel")
+      end
+    end
+  end
+
+  local preview_item = sub[5]
+  preview_item.callback()
+  local preview = ScreensaverStub.screensaver_widget
+  ok(preview[1][1][2].horizontal_position == 1, "live preview uses the saved right alignment")
+  preview:onTap()
+  reset.callback()
+  ok(store.screensaver_banner_align == nil and reset.checked_func()
+    and runStyle("floating_card", false).horizontal_position == 0, "reset restores left alignment")
+  store.screensaver_banner_align = "invalid"
+  ok(reset.checked_func() and runStyle("pill", false).horizontal_position == 0, "unknown alignment falls back to left")
+  reset.callback()
 end
 
 print(string.format("\n%d passed, %d failed", PASS, FAIL))

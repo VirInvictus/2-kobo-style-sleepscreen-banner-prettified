@@ -1,6 +1,6 @@
 # Spec: Kobo-style Sleepscreen Banner (Prettified)
 
-Status: implemented through **v2.3.1**. Reference device: jailbroken Kindle
+Status: implemented through **v2.4.0**. Reference device: jailbroken Kindle
 PaperWhite 6, KOReader v2026.07.2 (device-source verifications dated
 2026-09-14 are against this tree).
 
@@ -29,6 +29,7 @@ overrides set from the menu and win.
 |--------------------------------------|---------------------------------------------|------------------------------|
 | `screensaver_banner_style`           | `floating_card` `pill` `full_width` `outlined` `bracketed` | `B_SETT.style`, then `floating_card` |
 | `screensaver_banner_theme`           | `light` `dark` `night_mode`                 | `B_SETT.background` / `B_SETT.border_color` |
+| `screensaver_banner_align`           | `left` `center` `right`                      | `left`                            |
 | `screensaver_banner_title_font`      | full font path                              | `B_SETT.title_fontFace`      |
 | `screensaver_banner_stats_font`      | full font path                              | `B_SETT.stats_fontFace`      |
 | `screensaver_banner_highlight_font`  | full font path                              | `HL_SETT.highlight_fontFace` |
@@ -50,10 +51,10 @@ Missing or nonpositive configured sizes use the defaults for their roles.
 
 | id            | border  | corners       | shadow           | side margins | notes |
 |---------------|---------|---------------|------------------|--------------|-------|
-| `floating_card` | `B_SETT` | `B_SETT.radius` | offset, same radius | yes | classic look, default |
+| `floating_card` | `B_SETT` | `B_SETT.corner_radius` | offset, same radius | yes | classic look, default |
 | `pill`          | `B_SETT` | height/2       | offset, same radius | yes | side padding grows to the cap radius (screen-limited) so text never sits on a curve |
 | `full_width`    | `B_SETT` | 0             | off               | none         | card spans `screen_w` via LeftContainer; `max_width_*` ignored |
-| `outlined`      | 5 px    | `B_SETT.radius` | off             | yes          | ghost card; enforces a contrasting border color when `B_SETT.border_color == B_SETT.background` |
+| `outlined`      | 5 px    | `B_SETT.corner_radius` | off             | yes          | ghost card; enforces a contrasting border color when `B_SETT.border_color == B_SETT.background` |
 | `bracketed`     | 0       | 0             | off               | yes          | menu label **"Flat box"**: bare solid backing; id kept from v2.1.0 for settings compatibility |
 
 The text shares one height budget after subtracting card chrome and shadow.
@@ -71,14 +72,18 @@ use the remaining width.
 - Inserted right after **Sleep screen message** (index 3), with a trailing
   separator when Reader's `Do not show this book cover on sleep screen` toggle
   follows.
-- Submenu: **Message style** (a "Default (from the config file)" reset
-  item + the 5 radio items) + **Card color** (`Default`, `Light`, `Dark`,
-  `Follow KOReader night mode`) + **Fonts** (4 role pickers, listed
-  alphabetically by label; duplicate basenames disambiguated as
-  `parent/filename`) + **Preview banner** (non-suspending live preview via
+- **Message style** and **Card color** show the active choices inline.
+  Their reset rows show the configured style or color and clear any saved
+  override. Each picker checks one row at a time.
+- **Card alignment** maps Left, Center, and Right to KOReader's horizontal
+  positions `0`, `0.5`, and `1`. The default is Left. Full width spans
+  the screen regardless of the selection.
+- **Fonts** has four role pickers with entries sorted by label. The picker
+  and role label both disambiguate duplicate filenames with `parent/filename`.
+- **Preview banner** opens a non-suspending live preview via
   `Screensaver:setup()` + `Screensaver:show()`, or an actionable
   `InfoMessage` naming any missing Sleep screen prerequisite or cover
-  exclusion). Preview permits tap or key dismissal with a sleep exit gesture
+  exclusion. Preview permits tap or key dismissal with a sleep exit gesture
   configured and does not write settings.
 - Each font picker lists "Default (from the config file)" plus every path
   from `FontList:getFontList()`, rendered in its own font.
@@ -121,9 +126,10 @@ use the remaining width.
   crashes on `nil`), and `TextWidget` being strictly single-line (multiline
   strings containing `\n` require `TextBoxWidget`).
 - Layout margins: outer `VerticalGroup` carries symmetric top and bottom
-  `dimen.margin` spans (0 for `full_width`), and horizontal width limits
-  (`absolute_max`, `pill` `max_pad_x`) budget `shadow_offset` when a shadow
-  is enabled so cards never clip past `screen_w`.
+  `dimen.margin` spans, and the outer `HorizontalGroup` carries matching
+  left and right spans. Both use 0 for `full_width`. Horizontal width limits
+  budget the shadow and both margins so KOReader can position the whole card
+  inside the screen.
 - Preview relies on core `ui/screensaver` (`setup()`/`show()`, dismissed on
   tap or keypress via `ScreenSaverWidget:onCloseWidget` ->
   `Screensaver:cleanup()`, without hardware suspend) and

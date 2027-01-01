@@ -81,7 +81,9 @@ All options live in the two tables at the top of the `.lua` file. Edit, save, re
 
 ### Banner styles
 
-Open **Gear → Screen → Sleep screen → Banner style**, right after **Sleep screen message** in the reader and the file browser. **Message style** offers the five looks below. **Card color** offers **Light**, **Dark**, and **Follow KOReader night mode**. Both menus have a **Default (from the config file)** entry that clears the saved choice. With the default color, KOReader inverts the file-configured colors in Night Mode. Choices apply on the next sleep or preview without a restart.
+Open **Gear → Screen → Sleep screen → Banner style**, right after **Sleep screen message** in the reader and the file browser. **Message style** and **Card color** show the active choice inline. Both menus have a **Default (from the config file)** entry that shows the configured value and clears the saved choice. With the default color, KOReader inverts the file-configured colors in Night Mode.
+
+Use **Card alignment** to place the card on the left, in the center, or on the right. The default is **Left**. The **Full width** style always spans the screen. Choices apply on the next sleep or preview without a restart.
 
 **Preview banner** draws the banner without suspending. Tap or press any key to dismiss it, including when real sleep uses an exit gesture. If a required setting or a cover exclusion hides the message, the preview points you to the relevant Sleep screen settings.
 
@@ -95,7 +97,7 @@ Open **Gear → Screen → Sleep screen → Banner style**, right after **Sleep 
 
 ### Banner fonts
 
-Under **Banner style → Fonts**, choose a font for the title, stats, highlight, or footer. The picker shows discovered fonts alphabetically. Each entry renders in its own font, and duplicate filenames show `parent/filename`. Choose **Default (from the config file)** to clear a saved pick. See [Fonts](#fonts) for the default faces and fallback behavior.
+Under **Banner style → Fonts**, choose a font for the title, stats, highlight, or footer. The picker shows discovered fonts alphabetically. Each entry renders in its own font. Duplicate filenames show `parent/filename` in both the picker and the active font label. Choose **Default (from the config file)** to clear a saved pick. See [Fonts](#fonts) for the default faces and fallback behavior.
 
 ### Highlights (`HL_SETT`)
 

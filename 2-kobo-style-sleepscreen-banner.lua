@@ -2,6 +2,9 @@
 --redesigns the inbuilt 'banner' type sleep screen message to
 --make it look like the kobo lockscreen tag.
 
+--[ v2.4.0 ]
+--show active banner settings in the menu and add optional card alignment
+
 --[ v2.3.1 ]
 --fix displayed Night Mode colors, dismissible previews and layout bounds
 --fix literal footer substitutions, font sizes, highlight selection and gettext
@@ -244,16 +247,33 @@ for _, item in ipairs(BANNER_THEME_ITEMS) do
 	VALID_BANNER_THEMES[item.id] = true
 end
 
-local function getBannerStyle()
-	-- menu choice first, then the B_SETT default, then floating card
+local BANNER_ALIGNMENT_ITEMS = {
+	{ id = "left", text = _("Left"), position = 0 },
+	{ id = "center", text = _("Center"), position = 0.5 },
+	{ id = "right", text = _("Right"), position = 1 },
+}
+local BANNER_ALIGNMENT_POSITIONS = {}
+for _, item in ipairs(BANNER_ALIGNMENT_ITEMS) do
+	BANNER_ALIGNMENT_POSITIONS[item.id] = item.position
+end
+
+local function findOptionText(items, id)
+	for _, item in ipairs(items) do
+		if item.id == id then return item.text end
+	end
+end
+
+local function getConfigStyle()
+	return STYLE_DEFS[B_SETT.style] and B_SETT.style or "floating_card"
+end
+
+local function getSelectedStyle()
 	local style = G_reader_settings:readSetting("screensaver_banner_style")
-	if not STYLE_DEFS[style] then
-		style = B_SETT.style
-	end
-	if not STYLE_DEFS[style] then
-		style = "floating_card"
-	end
-	return style
+	if STYLE_DEFS[style] then return style end
+end
+
+local function getBannerStyle()
+	return getSelectedStyle() or getConfigStyle()
 end
 
 local function getBannerTheme()
@@ -262,6 +282,11 @@ local function getBannerTheme()
 		return theme
 	end
 	return nil
+end
+
+local function getSelectedAlignment()
+	local alignment = G_reader_settings:readSetting("screensaver_banner_align")
+	if BANNER_ALIGNMENT_POSITIONS[alignment] then return alignment end
 end
 
 --------------------------------------------------------------------
@@ -357,24 +382,40 @@ local BANNER_FONT_ROLES = {
 	{ key = "screensaver_banner_footer_font",	 label = _("Footer font: %1"),	 default_name = HL_SETT.hl_footer_fontFace },
 }
 
-local function getFontRoleBaseName(role)
-	local chosen = G_reader_settings:readSetting(role.key)
-	if chosen and chosen ~= "" then
-		return tostring(chosen):match("([^/\\]+)$") or tostring(chosen)
+local function getFontBaseName(path)
+	return path:match("([^/\\]+)$") or path
+end
+
+local function getFontLabel(path, count)
+	local base = getFontBaseName(path)
+	if count > 1 then
+		local parent = path:match("([^/\\]+)[/\\][^/\\]+$")
+		return parent and (parent .. "/" .. base) or path
 	end
-	return role.default_name
+	return base
+end
+
+local function getFontRoleLabel(role)
+	local chosen = G_reader_settings:readSetting(role.key)
+	if type(chosen) ~= "string" or chosen == "" then return role.default_name end
+	local base = getFontBaseName(chosen)
+	local count = 0
+	for _, path in ipairs(getDiscoveredFonts() or {}) do
+		if type(path) == "string" and getFontBaseName(path) == base then
+			count = count + 1
+			if count > 1 then break end
+		end
+	end
+	return getFontLabel(chosen, count)
 end
 
 local function buildStyleItems()
-	--reset entry first: a menu pick can always be undone, mirroring the
-	--font roles' "Default (from the config file)". with no pick persisted,
-	--the B_SETT.style radio also shows checked: it IS the active look.
 	local items = {
 			{
-					text = _("Default (from the config file)"),
+					text = T(_("Default (from the config file): %1"), findOptionText(BANNER_STYLE_ITEMS, getConfigStyle())),
 					help_text = _("Clear the menu pick and use the style set in B_SETT.style."),
 					checked_func = function()
-						return G_reader_settings:readSetting("screensaver_banner_style") == nil
+						return getSelectedStyle() == nil
 					end,
 					callback = function()
 						G_reader_settings:delSetting("screensaver_banner_style")
@@ -387,7 +428,7 @@ local function buildStyleItems()
 				text = item.text,
 				help_text = item.help_text,
 				checked_func = function()
-					return getBannerStyle() == item.id
+					return getSelectedStyle() == item.id
 				end,
 				callback = function()
 					G_reader_settings:saveSetting("screensaver_banner_style", item.id)
@@ -401,7 +442,7 @@ end
 local function buildFontRoleItem(role)
 	return {
 			text_func = function()
-				return T(role.label, getFontRoleBaseName(role))
+				return T(role.label, getFontRoleLabel(role))
 			end,
 			sub_item_table_func = function()
 				local items = {
@@ -425,18 +466,14 @@ local function buildFontRoleItem(role)
 					local raw_fonts = {}
 					for _, path in ipairs(font_list) do
 						if type(path) == "string" then
-							local base = path:match("([^/\\]+)$") or path
+							local base = getFontBaseName(path)
 							counts[base] = (counts[base] or 0) + 1
 							table.insert(raw_fonts, { base = base, path = path })
 						end
 					end
 					local fonts = {}
 					for _, font in ipairs(raw_fonts) do
-						local label = font.base
-						if counts[font.base] > 1 then
-							local parent = font.path:match("([^/\\]+)[/\\][^/\\]+$")
-							label = parent and (parent .. "/" .. font.base) or font.path
-						end
+						local label = getFontLabel(font.path, counts[font.base])
 						table.insert(fonts, { label = label, path = font.path })
 					end
 					table.sort(fonts, function(a, b)
@@ -468,7 +505,8 @@ end
 local function buildThemeItems()
 	local items = {
 			{
-					text = _("Default (from the config file)"),
+					text = T(_("Default (from the config file): %1"),
+						findOptionText(BANNER_THEME_ITEMS, B_SETT.background == 1 and "dark" or "light")),
 					help_text = _("Clear the menu pick and use B_SETT.background and B_SETT.border_color."),
 					checked_func = function()
 						return getBannerTheme() == nil
@@ -490,6 +528,26 @@ local function buildThemeItems()
 					G_reader_settings:saveSetting("screensaver_banner_theme", item.id)
 				end,
 				radio = true,
+		})
+	end
+	return items
+end
+
+local function buildAlignmentItems()
+	local items = {
+		{
+			text = T(_("Default (%1)"), findOptionText(BANNER_ALIGNMENT_ITEMS, "left")),
+			checked_func = function() return getSelectedAlignment() == nil end,
+			callback = function() G_reader_settings:delSetting("screensaver_banner_align") end,
+			radio = true,
+		},
+	}
+	for _, item in ipairs(BANNER_ALIGNMENT_ITEMS) do
+		table.insert(items, {
+			text = item.text,
+			checked_func = function() return getSelectedAlignment() == item.id end,
+			callback = function() G_reader_settings:saveSetting("screensaver_banner_align", item.id) end,
+			radio = true,
 		})
 	end
 	return items
@@ -566,15 +624,28 @@ local function buildBannerMenu()
 	return {
 			id = BANNER_MENU_ID,
 			text = _("Banner style"),
-			help_text = _("Look, card color, fonts, and live preview of the sleep screen message banner."),
+			help_text = _("Style, color, alignment, fonts, and live preview of the sleep screen banner."),
 			sub_item_table = {
 					{
-							text = _("Message style"),
+							text_func = function()
+								return T(_("Message style: %1"), findOptionText(BANNER_STYLE_ITEMS, getBannerStyle()))
+							end,
 							sub_item_table = buildStyleItems(),
 					},
 					{
-							text = _("Card color"),
+							text_func = function()
+								local label = findOptionText(BANNER_THEME_ITEMS, getBannerTheme()) or _("Default")
+								return T(_("Card color: %1"), label)
+							end,
 							sub_item_table = buildThemeItems(),
+					},
+					{
+							text_func = function()
+								local alignment = getSelectedAlignment() or "left"
+								return T(_("Card alignment: %1"), findOptionText(BANNER_ALIGNMENT_ITEMS, alignment))
+							end,
+							help_text = _("Position the card over the cover. Full width always spans the screen."),
+							sub_item_table = buildAlignmentItems(),
 					},
 					{
 							text = _("Fonts"),
@@ -1130,9 +1201,8 @@ local function wrapInStyledCard(content_widget, style, dimen, screen_w, colors)
 		}
 	end
 
-	-- restore the outer gap the card's margin used to provide, as leading
-	-- and trailing spans, so top- and bottom-aligned banners keep symmetric
-	-- clearance from the screen edges.
+	-- Reserve clearance on each edge so the card and its shadow can be
+	-- positioned together by KOReader's CustomPositionContainer.
 	return HorizontalGroup:new{
 		HorizontalSpan:new{ width = dimen.margin },
 		VerticalGroup:new{
@@ -1141,6 +1211,7 @@ local function wrapInStyledCard(content_widget, style, dimen, screen_w, colors)
 			card_layer,
 			VerticalSpan:new{ width = dimen.margin },
 		},
+		HorizontalSpan:new{ width = dimen.margin },
 	}
 end
 
@@ -1256,9 +1327,10 @@ function UIManager:show(widget, ...)
 	end
 	if content_widget:getSize().h == 0 then return og_uiMan_show(self, widget, ...) end
 
-	-- move custom position cont. to the left edge and replace child.
+	-- Full-width cards occupy the entire horizontal placement area.
 	orig_sleep_widget:free()
-	cus_pos_container.horizontal_position = 0
+	cus_pos_container.horizontal_position = style.span_screen and 0
+		or BANNER_ALIGNMENT_POSITIONS[getSelectedAlignment()] or 0
 	cus_pos_container.widget = wrapInStyledCard(content_widget, style, dimen_, screen_w, colors)
 
 	return og_uiMan_show(self, widget, ...)
